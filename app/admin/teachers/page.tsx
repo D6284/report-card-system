@@ -1,7 +1,7 @@
 import { GraduationCap, UserPlus, Users } from 'lucide-react';
 import { createClient } from '@/lib/supabase/server';
 import { createAdminClient, isSupabaseAdminConfigured } from '@/lib/supabase/admin';
-import { createTeacher, assignTeacher, toggleTeacherStatus, removeTeacherAssignment } from '../actions';
+import { createTeacher, assignTeacher, deleteTeacher, toggleTeacherStatus, removeTeacherAssignment } from '../actions';
 import ConfirmButton from '../../components/ConfirmButton';
 import { Alert, Avatar, EmptyState, PageHeading, SectionCard, StatusBadge } from '../../components/ui';
 import { isLocalAuthEnabled } from '@/lib/auth/local';
@@ -97,6 +97,10 @@ export default async function TeachersPage({ searchParams }: { searchParams: Pro
                     <ConfirmButton disabled={!configured} message={m.is_active ? 'Deactivate this teacher?' : 'Reactivate this teacher?'} className="btn btn-ghost btn-xs">
                       {m.is_active ? 'Deactivate' : 'Reactivate'}
                     </ConfirmButton>
+                  </form>
+                  <form action={deleteTeacher}>
+                    <input type="hidden" name="user_id" value={m.user_id} />
+                    <ConfirmButton disabled={!configured} message="Are you sure you want to permanently delete this teacher?" className="btn btn-ghost btn-xs !text-red-600">Delete</ConfirmButton>
                   </form>
                 </div>
               </li>

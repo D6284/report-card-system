@@ -2,7 +2,7 @@ import Link from 'next/link';
 import { Download, FileSpreadsheet, Search, SlidersHorizontal, Users } from 'lucide-react';
 import { createClient } from '@/lib/supabase/server';
 import { createAdminClient } from '@/lib/supabase/admin';
-import { createStudent, moveStudentEnrollment, toggleStudentStatus } from '../actions';
+import { createStudent, deleteStudent, moveStudentEnrollment, toggleStudentStatus } from '../actions';
 import ConfirmButton from '../../components/ConfirmButton';
 import PhotoUpload from './PhotoUpload';
 import { Alert, Avatar, EmptyState, PageHeading, SectionCard, StatusBadge } from '../../components/ui';
@@ -156,6 +156,10 @@ export default async function StudentsPage({ searchParams }: { searchParams: Pro
                     <ConfirmButton message={r.students.is_active ? 'Deactivate this student?' : 'Reactivate this student?'} className="btn btn-ghost btn-xs">
                       {r.students.is_active ? 'Deactivate' : 'Reactivate'}
                     </ConfirmButton>
+                  </form>
+                  <form action={deleteStudent}>
+                    <input type="hidden" name="id" value={r.students.id} />
+                    <ConfirmButton message="Are you sure you want to permanently delete this student?" className="btn btn-ghost btn-xs !text-red-600">Delete</ConfirmButton>
                   </form>
                   {localAuth && (
                     <details className="basis-full">

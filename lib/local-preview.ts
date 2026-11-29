@@ -385,6 +385,11 @@ export async function setLocalStudentStatus(id: string, isActive: boolean) {
   await writeCookie(STUDENTS_COOKIE, current.map((s) => s.id === id ? { ...s, is_active: isActive } : s));
 }
 
+export async function removeLocalStudent(id: string) {
+  const current = await localStudents();
+  await writeCookie(STUDENTS_COOKIE, current.filter((s) => s.id !== id));
+}
+
 export async function moveLocalStudentEnrollment(admissionNo: string, classId: string, academicYearId: string) {
   const [current, classes, years] = await Promise.all([localStudents(), localClasses(), localYears()]);
   const validClass = classes.some((c) => c.id === classId);

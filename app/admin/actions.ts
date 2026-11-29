@@ -9,7 +9,7 @@ import * as S from '@/lib/validations/schemas';
 import * as XLSX from 'xlsx';
 import { isLocalAuthEnabled } from '@/lib/auth/local';
 import { TEACHER_SETUP_MESSAGE } from '@/lib/supabase/config';
-import { addLocalClass, addLocalStudent, addLocalYear, localStudents, moveLocalStudentEnrollment, resolveLocalIds, resolveLocalSelection, setLocalStudentStatus } from '@/lib/local-preview';
+import { addLocalClass, addLocalStudent, addLocalYear, localStudents, moveLocalStudentEnrollment, removeLocalStudent, resolveLocalIds, resolveLocalSelection, setLocalStudentStatus } from '@/lib/local-preview';
 
 const back = (path: string, error?: string): never => redirect(error ? `${path}?error=${encodeURIComponent(error)}` : path);
 function parse<T>(schema: ZodSchema<T>, fd: FormData, path: string): T {
@@ -139,6 +139,43 @@ export async function toggleStudentStatus(fd: FormData) {
   const sb = await createClient();
   const { error } = await sb.from('students').update({ is_active: !active }).eq('id', id).eq('school_id', s.schoolId);
   revalidatePath('/admin/students'); back('/admin/students', error?.message);
+}
+
+export async function deleteStudent(fd: FormData) {
+  const s = await requireSchoolSession('school_admin');
+  const id = String(fd.get('id') ?? '');
+  if (!id) back('/admin/students', 'Missing student');
+
+  const local = isLocalAuthEnabled();
+  if (local) {
+    const admin = createAdminClient();
+    const { count: enrollmentCount } = await admin
+      .from('student_enrollments')
+      .select('id', { count: 'exact', head: true })
+      .eq('student_id', id)
+      .eq('school_id', s.schoolId);
+    if ((enrollmentCount ?? 0) > 0) {
+      back('/admin/students', 'Cannot delete student with existing enrolments. Deactivate instead.');
+    }
+    await removeLocalStudent(id);
+    revalidatePath('/admin/students');
+    back('/admin/students');
+  }
+
+  const sb = await createClient();
+  // Block deletion if the student has any enrolments (which may carry marks,
+  // results, remarks or report cards) so historical academic records are preserved.
+  const { count: enrollmentCount } = await sb
+    .from('student_enrollments')
+    .select('id', { count: 'exact', head: true })
+    .eq('student_id', id)
+    .eq('school_id', s.schoolId);
+  if ((enrollmentCount ?? 0) > 0) {
+    back('/admin/students', 'Cannot delete student with existing enrolments and academic records. Deactivate instead.');
+  }
+  const { error } = await sb.from('students').delete().eq('id', id).eq('school_id', s.schoolId);
+  revalidatePath('/admin/students');
+  back('/admin/students', error?.message);
 }
 
 export async function moveStudentEnrollment(fd: FormData) {
@@ -356,6 +393,45 @@ export async function toggleTeacherStatus(fd: FormData) {
     .eq('user_id', userId).eq('school_id', s.schoolId).eq('role', 'teacher');
   if (!error) await admin.from('profiles').update({ is_active: !active }).eq('id', userId);
   revalidatePath('/admin/teachers'); back('/admin/teachers', error?.message);
+}
+
+export async function deleteTeacher(fd: FormData) {
+  const s = await requireSchoolSession('school_admin');
+  if (!isSupabaseAdminConfigured()) back('/admin/teachers', TEACHER_SETUP_MESSAGE);
+  const userId = String(fd.get('user_id') ?? '');
+  if (!userId) back('/admin/teachers', 'Missing teacher');
+
+  const admin = createAdminClient();
+
+  // Refuse deletion if the teacher still has dependencies so historical
+  // records (marks submissions, class-teacher role, assignments) are preserved.
+  const [{ count: assignments }, { count: submissions }, { count: classTeacher }] =
+    await Promise.all([
+      admin.from('teacher_assignments').select('id', { count: 'exact', head: true }).eq('teacher_id', userId).eq('school_id', s.schoolId),
+      admin.from('mark_submissions').select('id', { count: 'exact', head: true }).eq('teacher_id', userId).eq('school_id', s.schoolId),
+      admin.from('classes').select('id', { count: 'exact', head: true }).eq('class_teacher_id', userId).eq('school_id', s.schoolId),
+    ]);
+
+  if ((assignments ?? 0) > 0 || (submissions ?? 0) > 0 || (classTeacher ?? 0) > 0) {
+    back('/admin/teachers', 'Cannot delete teacher with existing assignments, submissions, or class-teacher role. Deactivate instead.');
+  }
+
+  // Remove in dependency order: assignments first (no cascade on teacher_id),
+  // then membership, then the auth user (cascades to the profiles row).
+  const { error: assignmentError } = await admin.from('teacher_assignments').delete().eq('teacher_id', userId).eq('school_id', s.schoolId);
+  if (assignmentError) back('/admin/teachers', assignmentError.message);
+
+  const { error: membershipError } = await admin.from('school_memberships').delete().eq('user_id', userId).eq('school_id', s.schoolId).eq('role', 'teacher');
+  if (membershipError) back('/admin/teachers', membershipError.message);
+
+  try {
+    await admin.auth.admin.deleteUser(userId);
+  } catch {
+    // auth user may already be gone; attempt direct profile cleanup below.
+  }
+  const { error } = await admin.from('profiles').delete().eq('id', userId);
+  revalidatePath('/admin/teachers');
+  back('/admin/teachers', error?.message);
 }
 
 export async function removeTeacherAssignment(fd: FormData) {
