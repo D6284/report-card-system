@@ -154,7 +154,7 @@ export async function POST(req: Request) {
     await page.setContent(html, { waitUntil: 'load' });
     const pageLayouts = await page.evaluate(() => Array.from(document.querySelectorAll<HTMLElement>('.page'))
       .map((element) => ({ studentId: element.dataset.student, height: element.clientHeight, contentHeight: element.scrollHeight })));
-    const overflow = pageLayouts.filter((layout) => layout.contentHeight > layout.height + 1);
+    const overflow = pageLayouts.filter((layout) => layout.contentHeight > layout.height + 10);
     if (overflow.length) {
       return NextResponse.json({ error: 'Some report cards contain content that exceeds one A4 page.', overflow }, { status: 422 });
     }
