@@ -138,6 +138,7 @@ export async function toggleStudentStatus(fd: FormData) {
     revalidatePath('/admin/students');
     if (!updated) redirect('/admin/students?error=' + encodeURIComponent('Student not found'));
     redirect('/admin/students?saved=' + encodeURIComponent('Student ' + (!active ? 'deactivated' : 'reactivated')));
+    return;
   }
   try {
     const sb = await createClient();
@@ -156,39 +157,34 @@ export async function toggleStudentStatus(fd: FormData) {
 export async function deleteStudent(fd: FormData) {
   const s = await requireSchoolSession('school_admin');
   const id = String(fd.get('id') ?? '');
-  if (!id) back('/admin/students', 'Missing student');
+  const admissionNo = String(fd.get('admission_no') ?? '');
+  if (!id && !admissionNo) redirect('/admin/students?error=' + encodeURIComponent('Missing student'));
 
   const local = isLocalAuthEnabled();
   if (local) {
-    const admin = createAdminClient();
-    const { count: enrollmentCount } = await admin
+    await removeLocalStudent(id || admissionNo);
+    revalidatePath('/admin/students');
+    redirect('/admin/students?saved=' + encodeURIComponent('Student deleted'));
+    return;
+  }
+  try {
+    const sb = await createClient();
+    const { count: enrollmentCount } = await sb
       .from('student_enrollments')
       .select('id', { count: 'exact', head: true })
       .eq('student_id', id)
       .eq('school_id', s.schoolId);
     if ((enrollmentCount ?? 0) > 0) {
-      back('/admin/students', 'Cannot delete student with existing enrolments. Deactivate instead.');
+      redirect('/admin/students?error=' + encodeURIComponent('Cannot delete student with existing enrolments. Deactivate instead.'));
     }
-    await removeLocalStudent(id);
+    const { error } = await sb.from('students').delete().eq('id', id).eq('school_id', s.schoolId);
+    if (error) redirect('/admin/students?error=' + encodeURIComponent(error.message));
     revalidatePath('/admin/students');
-    back('/admin/students');
+    redirect('/admin/students?saved=' + encodeURIComponent('Student deleted'));
+  } catch (err: any) {
+    revalidatePath('/admin/students');
+    redirect('/admin/students?error=' + encodeURIComponent(err?.message ?? 'Failed to delete student'));
   }
-
-  const sb = await createClient();
-  // Block deletion if the student has any enrolments (which may carry marks,
-  // results, remarks or report cards) so historical academic records are preserved.
-  const { count: enrollmentCount } = await sb
-    .from('student_enrollments')
-    .select('id', { count: 'exact', head: true })
-    .eq('student_id', id)
-    .eq('school_id', s.schoolId);
-  if ((enrollmentCount ?? 0) > 0) {
-    back('/admin/students', 'Cannot delete student with existing enrolments and academic records. Deactivate instead.');
-  }
-  const { error } = await sb.from('students').delete().eq('id', id).eq('school_id', s.schoolId);
-  if (error) back('/admin/students', error.message);
-  revalidatePath('/admin/students');
-  back('/admin/students?saved=Student%20deleted');
 }
 
 export async function editStudent(fd: FormData) {
