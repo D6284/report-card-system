@@ -400,3 +400,64 @@ export async function moveLocalStudentEnrollment(admissionNo: string, classId: s
     : s));
   return true;
 }
+
+/**
+ * Sync students from Supabase into local cookie storage, merging with any
+ * existing local students. Students already present locally (matched by
+ * admission number) are skipped. This ensures students added directly to
+ * Supabase (or via bulk import) appear in the local-auth students list.
+ */
+export async function syncStudentsFromSupabaseToLocal(schoolId: string): Promise<{ synced: number; total: number }> {
+  const admin = createAdminClient();
+  const current = await localStudents();
+  const existingNos = new Set(current.map((s) => s.admission_no));
+
+  // Use the first Form 1 class and current year as default enrolment target
+  const [{ data: dbClasses }, { data: dbYears }] = await Promise.all([
+    admin.from('classes').select('id, name, stream').eq('school_id', schoolId).order('name').limit(1),
+    admin.from('academic_years').select('id, name, is_current').eq('school_id', schoolId).eq('is_current', true).maybeSingle(),
+  ]);
+
+  const targetClass = dbClasses?.[0];
+  const targetYear = dbYears;
+  if (!targetClass || !targetYear) return { synced: 0, total: current.length };
+
+  const { data: enrollments } = await admin.from('student_enrollments')
+    .select('student_id, class_id, academic_year_id, status')
+    .eq('school_id', schoolId)
+    .eq('status', 'active');
+
+  const enrollmentByStudent = new Map((enrollments ?? []).map((e: any) => [e.student_id, e]));
+
+  const studentIds = (enrollments ?? []).map((e: any) => e.student_id);
+  const { data: students } = await admin.from('students')
+    .select('id, full_name, admission_no, gender, date_of_birth, place_of_birth, guardian_name, guardian_phone, is_active')
+    .in('id', studentIds)
+    .eq('school_id', schoolId);
+
+  const toAdd: LocalStudent[] = [];
+  for (const s of students ?? []) {
+    if (existingNos.has(s.admission_no)) continue;
+    const enrollment = enrollmentByStudent.get(s.id);
+    toAdd.push({
+      id: crypto.randomUUID(),
+      full_name: s.full_name,
+      admission_no: s.admission_no!,
+      gender: s.gender,
+      date_of_birth: s.date_of_birth,
+      place_of_birth: s.place_of_birth,
+      guardian_name: s.guardian_name,
+      guardian_phone: s.guardian_phone,
+      class_id: enrollment?.class_id ?? targetClass.id,
+      academic_year_id: enrollment?.academic_year_id ?? targetYear.id,
+      is_active: true,
+      photo_path: null,
+    });
+    existingNos.add(s.admission_no);
+  }
+
+  if (toAdd.length === 0) return { synced: 0, total: current.length };
+
+  await writeCookie(STUDENTS_COOKIE, [...current, ...toAdd]);
+  return { synced: toAdd.length, total: current.length + toAdd.length };
+}

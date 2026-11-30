@@ -8,7 +8,7 @@ import PhotoUpload from './PhotoUpload';
 import EditStudentForm from './EditStudentForm';
 import { Alert, Avatar, EmptyState, PageHeading, SectionCard, StatusBadge } from '../../components/ui';
 import { isLocalAuthEnabled } from '@/lib/auth/local';
-import { localClasses, localStudents, localYears, resolveClasses, resolveYears, syncLocalTeachingStructure } from '@/lib/local-preview';
+import { localClasses, localStudents, localYears, resolveClasses, resolveYears, syncLocalTeachingStructure, syncStudentsFromSupabaseToLocal } from '@/lib/local-preview';
 import { requireSchoolSession } from '@/lib/auth/session';
 
 type Params = { error?: string; q?: string; class?: string; year?: string; gender?: string; status?: string; saved?: string; page?: string };
@@ -23,6 +23,9 @@ export default async function StudentsPage({ searchParams }: { searchParams: Pro
   const localAuth = isLocalAuthEnabled();
   const session = await requireSchoolSession('school_admin');
   const syncError = localAuth ? await syncLocalTeachingStructure(session.schoolId) : null;
+  if (localAuth) {
+    await syncStudentsFromSupabaseToLocal(session.schoolId);
+  }
   const sb = localAuth ? createAdminClient() : await createClient();
   const [{ data: classRows }, { data: yearRows }] = await Promise.all([
     sb.from('classes').select('id,name,stream').eq('school_id', session.schoolId).order('name'),
