@@ -133,15 +133,21 @@ export async function toggleStudentStatus(fd: FormData) {
   const active = fd.get('active') === 'true';
   if (!id) back('/admin/students', 'Missing student');
   if (isLocalAuthEnabled()) {
-    await setLocalStudentStatus(id, !active);
+    const updated = await setLocalStudentStatus(id, !active);
     revalidatePath('/admin/students');
-    back('/admin/students');
+    if (!updated) back('/admin/students', 'Student not found');
+    back('/admin/students', `Student ${!active ? 'deactivated' : 'reactivated'}`);
     return;
   }
-  const sb = await createClient();
-  const { error } = await sb.from('students').update({ is_active: !active }).eq('id', id).eq('school_id', s.schoolId);
-  revalidatePath('/admin/students');
-  back('/admin/students', error?.message);
+  try {
+    const { error } = await (await createClient()).from('students').update({ is_active: !active }).eq('id', id).eq('school_id', s.schoolId);
+    revalidatePath('/admin/students');
+    if (error) back('/admin/students', error.message);
+    back('/admin/students', `Student ${!active ? 'deactivated' : 'reactivated'}`);
+  } catch (err: any) {
+    revalidatePath('/admin/students');
+    back('/admin/students', err?.message ?? 'Failed to update student status');
+  }
 }
 
 export async function deleteStudent(fd: FormData) {
