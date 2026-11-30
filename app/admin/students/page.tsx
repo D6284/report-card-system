@@ -33,6 +33,10 @@ export default async function StudentsPage({ searchParams }: { searchParams: Pro
   ]);
   const classes = localAuth ? await localClasses() : await resolveClasses(classRows);
   const years = localAuth ? await localYears() : await resolveYears(yearRows);
+  // Real DB class/year rows for display lookups (cookie stub IDs don't match
+  // Supabase student class_id/academic_year_id for students synced from DB).
+  const dbClassMap = new Map((classRows ?? []).map((c: any) => [c.id, c]));
+  const dbYearMap = new Map((yearRows ?? []).map((y: any) => [y.id, y]));
   const selectedYear = year || '';  // No default year filter - show all years
   let rows: any[] = [];
   if (isLocalAuthEnabled()) {
@@ -74,8 +78,8 @@ export default async function StudentsPage({ searchParams }: { searchParams: Pro
       .map((s) => ({
         id: s.id,
         status: 'active',
-        classes: localClassMap.get(s.class_id),
-        academic_years: localYearMap.get(s.academic_year_id),
+        classes: dbClassMap.get(s.class_id) ?? localClassMap.get(s.class_id),
+        academic_years: dbYearMap.get(s.academic_year_id) ?? localYearMap.get(s.academic_year_id),
         students: {
           ...s,
           id: s.id,

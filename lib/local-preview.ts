@@ -6,6 +6,7 @@ import { createAdminClient } from './supabase/admin';
 const CLASSES_COOKIE = 'local_preview_classes';
 const YEARS_COOKIE = 'local_preview_years';
 const STUDENTS_COOKIE = 'local_preview_students';
+const DELETED_LOCAL_STUDENTS_COOKIE = 'local_preview_deleted_students';
 
 const DEFAULT_CLASSES = [
   { id: '00000000-0000-0000-0000-0000000000b1', name: 'Form 1', stream: '', class_teacher_id: null },
@@ -391,7 +392,13 @@ export async function setLocalStudentStatus(id: string, isActive: boolean): Prom
 
 export async function removeLocalStudent(id: string) {
   const current = await localStudents();
+  const removed = current.filter((s) => s.id === id);
+  const deletedNos = new Set(
+    (await readCookie<string>(DELETED_LOCAL_STUDENTS_COOKIE, []))
+  );
+  for (const s of removed) deletedNos.add(s.admission_no);
   await writeCookie(STUDENTS_COOKIE, current.filter((s) => s.id !== id));
+  await writeCookie(DELETED_LOCAL_STUDENTS_COOKIE, [...deletedNos]);
 }
 
 export async function moveLocalStudentEnrollment(admissionNo: string, classId: string, academicYearId: string) {
@@ -415,6 +422,7 @@ export async function syncStudentsFromSupabaseToLocal(schoolId: string): Promise
   const admin = createAdminClient();
   const current = await localStudents();
   const existingNos = new Set(current.map((s) => s.admission_no));
+  const deletedNos = new Set(await readCookie<string>(DELETED_LOCAL_STUDENTS_COOKIE, []));
 
   // Use the first Form 1 class and current year as default enrolment target
   const [{ data: dbClasses }, { data: dbYears }] = await Promise.all([
@@ -441,7 +449,7 @@ export async function syncStudentsFromSupabaseToLocal(schoolId: string): Promise
 
   const toAdd: LocalStudent[] = [];
   for (const s of students ?? []) {
-    if (existingNos.has(s.admission_no)) continue;
+    if (existingNos.has(s.admission_no) || deletedNos.has(s.admission_no!)) continue;
     const enrollment = enrollmentByStudent.get(s.id);
     toAdd.push({
       id: crypto.randomUUID(),

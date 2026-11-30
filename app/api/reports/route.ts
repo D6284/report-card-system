@@ -148,7 +148,7 @@ export async function POST(req: Request) {
     const message = error instanceof Error ? error.message : 'Unknown browser launch error';
     return NextResponse.json({ error: `PDF generation could not start. ${message}` }, { status: 500 });
   }
-  let pdf: Buffer;
+  let pdf: Buffer | null = null;
   try {
     const page = await browser.newPage();
     await page.setContent(html, { waitUntil: 'load' });
@@ -164,8 +164,15 @@ export async function POST(req: Request) {
       margin: { top: '0', right: '0', bottom: '0', left: '0' },
       preferCSSPageSize: true,
     }));
+  } catch (error) {
+    console.error('PDF generation failed:', error);
+    const message = error instanceof Error ? error.message : 'Unknown PDF generation error';
+    return NextResponse.json({ error: `PDF generation failed: ${message}` }, { status: 500 });
   } finally {
     await browser.close();
+  }
+  if (!pdf) {
+    return NextResponse.json({ error: 'PDF generation produced no output.' }, { status: 500 });
   }
 
   const pages = (pdf.toString('latin1').match(/\/Type\s*\/Page[^s]/g) ?? []).length;
