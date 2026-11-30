@@ -18,9 +18,10 @@ export default async function StudentsPage({ searchParams }: { searchParams: Pro
   const localAuth = isLocalAuthEnabled();
   const session = await requireSchoolSession('school_admin');
   const syncError = localAuth ? await syncLocalTeachingStructure(session.schoolId) : null;
+  let syncResult: { synced: number; total: number } | null = null;
   if (localAuth) {
     try {
-      await syncStudentsFromSupabaseToLocal(session.schoolId);
+      syncResult = await syncStudentsFromSupabaseToLocal(session.schoolId);
     } catch {
       // Sync failure must not break the students page; students can still be managed manually.
     }
@@ -38,7 +39,32 @@ export default async function StudentsPage({ searchParams }: { searchParams: Pro
     const localClassMap = new Map(classes.map((c: any) => [c.id, c]));
     const localYearMap = new Map(years.map((y: any) => [y.id, y]));
     const term = q?.replace(/[%,]/g, '').toLowerCase() ?? '';
-    rows = (await localStudents())
+    let localStudentsList = await localStudents();
+    // Fallback: if local cookie is empty, fetch students directly from Supabase
+    if (localStudentsList.length === 0) {
+      const { data: supabaseEnrollments, error: supabaseError } = await sb
+        .from('student_enrollments')
+        .select('id,status,classes(name,stream),academic_years(name),students!inner(id,full_name,admission_no,gender,is_active,guardian_name,guardian_phone,date_of_birth,place_of_birth,created_at,photo_path)')
+        .eq('school_id', session.schoolId)
+        .eq('status', 'active');
+      if (!supabaseError && supabaseEnrollments) {
+        localStudentsList = (supabaseEnrollments as any[]).map((e: any) => ({
+          id: e.students.id,
+          full_name: e.students.full_name,
+          admission_no: e.students.admission_no,
+          gender: e.students.gender,
+          date_of_birth: e.students.date_of_birth,
+          place_of_birth: e.students.place_of_birth,
+          guardian_name: e.students.guardian_name,
+          guardian_phone: e.students.guardian_phone,
+          class_id: e.class_id,
+          academic_year_id: e.academic_year_id,
+          is_active: e.students.is_active,
+          photo_path: e.students.photo_path,
+        }));
+      }
+    }
+    rows = localStudentsList
       .filter((s) => !selectedYear || s.academic_year_id === selectedYear)
       .filter((s) => !classId || s.class_id === classId)
       .filter((s) => !gender || s.gender === gender)
@@ -114,6 +140,7 @@ export default async function StudentsPage({ searchParams }: { searchParams: Pro
       {saved && <Alert tone="success">{saved}</Alert>}
       {error && <Alert tone="error" role="alert">{error}</Alert>}
       {syncError && <Alert tone="error" role="alert">Could not sync students for teacher mark entry: {syncError}</Alert>}
+      {syncResult?.synced && syncResult.synced > 0 && <Alert tone="info" role="status">Synced {syncResult.synced} student(s) from the school database.</Alert>}
 
       <SectionCard title="Register a student" subtitle="Admission numbers are generated automatically when left blank.">
         <form action={createStudent}>

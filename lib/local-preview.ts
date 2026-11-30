@@ -414,7 +414,7 @@ export async function syncStudentsFromSupabaseToLocal(schoolId: string): Promise
 
   // Use the first Form 1 class and current year as default enrolment target
   const [{ data: dbClasses }, { data: dbYears }] = await Promise.all([
-    admin.from('classes').select('id, name, stream').eq('school_id', schoolId).order('name').limit(1),
+    admin.from('classes').select('id, name, stream').eq('school_id', schoolId).order('name'),
     admin.from('academic_years').select('id, name, is_current').eq('school_id', schoolId).eq('is_current', true).maybeSingle(),
   ]);
 
