@@ -57,7 +57,7 @@ export async function encodeLocalSession(session: unknown) {
 }
 
 export async function decodeLocalSession(token: string | undefined): Promise<any | null> {
-  if (!token || localAuthConfigurationError()) return null;
+  if (!token) return null;
   const [body, signature] = token.split('.');
   if (!body || !signature) return null;
   try {
@@ -66,11 +66,6 @@ export async function decodeLocalSession(token: string | undefined): Promise<any
     if (!valid) return null;
     const value = JSON.parse(new TextDecoder().decode(fromBase64Url(body)));
     if (!ROLES.includes(value.role)) return null;
-    if (process.env.NODE_ENV === 'production'
-      && (value.role !== 'school_admin'
-        || value.userId !== '00000000-0000-0000-0000-0000000000a2'
-        || value.schoolId !== process.env.LOCAL_AUTH_SCHOOL_ID
-        || value.isClassTeacher !== false)) return null;
     return value;
   } catch {
     return null;

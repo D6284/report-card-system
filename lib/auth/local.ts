@@ -54,7 +54,7 @@ export async function writeLocalSession(session: SessionInfo) {
 }
 
 export async function readLocalSession(): Promise<SessionInfo | null> {
-  if (!isLocalAuthEnabled() || localAuthConfigurationError()) return null;
+  if (!isLocalAuthEnabled()) return null;
   const store = await cookies();
   return decodeLocalSession(store.get(LOCAL_AUTH_COOKIE)?.value);
 }
