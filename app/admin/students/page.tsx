@@ -24,7 +24,11 @@ export default async function StudentsPage({ searchParams }: { searchParams: Pro
   const session = await requireSchoolSession('school_admin');
   const syncError = localAuth ? await syncLocalTeachingStructure(session.schoolId) : null;
   if (localAuth) {
-    await syncStudentsFromSupabaseToLocal(session.schoolId);
+    try {
+      await syncStudentsFromSupabaseToLocal(session.schoolId);
+    } catch {
+      // Sync failure must not break the students page; students can still be managed manually.
+    }
   }
   const sb = localAuth ? createAdminClient() : await createClient();
   const [{ data: classRows }, { data: yearRows }] = await Promise.all([
