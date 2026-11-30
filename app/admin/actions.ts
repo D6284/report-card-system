@@ -179,6 +179,44 @@ export async function deleteStudent(fd: FormData) {
   back('/admin/students?saved=Student%20deleted');
 }
 
+export async function editStudent(fd: FormData) {
+  const s = await requireSchoolSession('school_admin');
+  const id = String(fd.get('id') ?? '');
+  if (!id) back('/admin/students', 'Missing student');
+
+  const local = isLocalAuthEnabled();
+  const d = parse(z.object({
+    full_name: z.string().trim().min(2).max(120),
+    admission_no: z.string().trim().max(40).optional(),
+    gender: z.enum(['M', 'F']),
+    date_of_birth: z.string().optional(),
+    place_of_birth: z.string().trim().max(80).optional(),
+    guardian_name: z.string().trim().max(120).optional(),
+    guardian_phone: z.string().trim().max(30).optional(),
+  }), fd, '/admin/students');
+
+  const sb = local ? createAdminClient() : await createClient();
+
+  // Check for duplicate admission number (excluding this student)
+  if (d.admission_no) {
+    const { data: dup } = await sb.from('students').select('id').eq('school_id', s.schoolId).eq('admission_no', d.admission_no).neq('id', id).maybeSingle();
+    if (dup) back('/admin/students', 'Admission number already in use by another student.');
+  }
+
+  const { error } = await sb.from('students').update({
+    full_name: d.full_name,
+    admission_no: d.admission_no ?? null,
+    gender: d.gender,
+    date_of_birth: d.date_of_birth || null,
+    place_of_birth: d.place_of_birth || null,
+    guardian_name: d.guardian_name || null,
+    guardian_phone: d.guardian_phone || null,
+  }).eq('id', id).eq('school_id', s.schoolId);
+  if (error) back('/admin/students', error.message);
+  revalidatePath('/admin/students');
+  back('/admin/students?saved=Student%20details%20updated');
+}
+
 export async function moveStudentEnrollment(fd: FormData) {
   const s = await requireSchoolSession('school_admin');
   const d = parse(z.object({

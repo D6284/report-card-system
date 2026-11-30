@@ -5,6 +5,7 @@ import { createAdminClient } from '@/lib/supabase/admin';
 import { createStudent, deleteStudent, moveStudentEnrollment, toggleStudentStatus } from '../actions';
 import ConfirmButton from '../../components/ConfirmButton';
 import PhotoUpload from './PhotoUpload';
+import EditStudentForm from './EditStudentForm';
 import { Alert, Avatar, EmptyState, PageHeading, SectionCard, StatusBadge } from '../../components/ui';
 import { isLocalAuthEnabled } from '@/lib/auth/local';
 import { localClasses, localStudents, localYears, resolveClasses, resolveYears, syncLocalTeachingStructure } from '@/lib/local-preview';
@@ -150,6 +151,18 @@ export default async function StudentsPage({ searchParams }: { searchParams: Pro
                 <div className="flex flex-wrap items-center gap-2">
                   <StatusBadge status={r.students.is_active ? 'active' : 'inactive'} />
                   <PhotoUpload studentId={r.students.id} currentUrl={url.get(r.students.photo_path) ?? null} />
+                  <EditStudentForm
+                    studentId={r.students.id}
+                    fullName={r.students.full_name}
+                    admissionNo={r.students.admission_no}
+                    gender={r.students.gender}
+                    dateOfBirth={r.students.date_of_birth}
+                    placeOfBirth={r.students.place_of_birth}
+                    guardianName={r.students.guardian_name}
+                    guardianPhone={r.students.guardian_phone}
+                    classes={classes ?? []}
+                    years={years ?? []}
+                  />
                   <form action={toggleStudentStatus}>
                     <input type="hidden" name="id" value={r.students.id} />
                     <input type="hidden" name="active" value={String(r.students.is_active)} />
