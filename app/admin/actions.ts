@@ -130,23 +130,26 @@ export async function createStudent(fd: FormData) {
 export async function toggleStudentStatus(fd: FormData) {
   const s = await requireSchoolSession('school_admin');
   const id = String(fd.get('id') ?? '');
+  const admissionNo = String(fd.get('admission_no') ?? '');
   const active = fd.get('active') === 'true';
-  if (!id) back('/admin/students', 'Missing student');
+  if (!id && !admissionNo) redirect('/admin/students?error=' + encodeURIComponent('Missing student'));
   if (isLocalAuthEnabled()) {
-    const updated = await setLocalStudentStatus(id, !active);
+    const updated = await setLocalStudentStatus(id || admissionNo, !active);
     revalidatePath('/admin/students');
-    if (!updated) back('/admin/students', 'Student not found');
-    back('/admin/students', `Student ${!active ? 'deactivated' : 'reactivated'}`);
-    return;
+    if (!updated) redirect('/admin/students?error=' + encodeURIComponent('Student not found'));
+    redirect('/admin/students?saved=' + encodeURIComponent('Student ' + (!active ? 'deactivated' : 'reactivated')));
   }
   try {
-    const { error } = await (await createClient()).from('students').update({ is_active: !active }).eq('id', id).eq('school_id', s.schoolId);
+    const sb = await createClient();
+    let query = sb.from('students').update({ is_active: !active }).eq('school_id', s.schoolId);
+    if (id) query = query.eq('id', id); else query = query.eq('admission_no', admissionNo);
+    const { error } = await query;
     revalidatePath('/admin/students');
-    if (error) back('/admin/students', error.message);
-    back('/admin/students', `Student ${!active ? 'deactivated' : 'reactivated'}`);
+    if (error) redirect('/admin/students?error=' + encodeURIComponent(error.message));
+    redirect('/admin/students?saved=' + encodeURIComponent('Student ' + (!active ? 'deactivated' : 'reactivated')));
   } catch (err: any) {
     revalidatePath('/admin/students');
-    back('/admin/students', err?.message ?? 'Failed to update student status');
+    redirect('/admin/students?error=' + encodeURIComponent(err?.message ?? 'Failed to update student status'));
   }
 }
 

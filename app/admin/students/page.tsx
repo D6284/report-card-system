@@ -238,6 +238,7 @@ export default async function StudentsPage({ searchParams }: { searchParams: Pro
                         />
                         <form action={toggleStudentStatus}>
                           <input type="hidden" name="id" value={s.id} />
+                          <input type="hidden" name="admission_no" value={s.admission_no} />
                           <input type="hidden" name="active" value={String(s.is_active)} />
                           <ConfirmButton message={s.is_active ? 'Deactivate this student?' : 'Reactivate this student?'} className="btn btn-ghost btn-xs">
                             {s.is_active ? 'Deactivate' : 'Reactivate'}

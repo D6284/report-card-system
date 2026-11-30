@@ -382,8 +382,10 @@ export async function addLocalStudent(student: Omit<LocalStudent, 'id' | 'is_act
 
 export async function setLocalStudentStatus(id: string, isActive: boolean): Promise<boolean> {
   const current = await localStudents();
-  const found = current.some((s) => s.id === id);
-  await writeCookie(STUDENTS_COOKIE, current.map((s) => s.id === id ? { ...s, is_active: isActive } : s));
+  const found = current.some((s) => s.id === id || s.admission_no === id);
+  await writeCookie(STUDENTS_COOKIE, current.map((s) =>
+    (s.id === id || s.admission_no === id) ? { ...s, is_active: isActive } : s
+  ));
   return found;
 }
 
