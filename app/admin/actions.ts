@@ -134,11 +134,14 @@ export async function toggleStudentStatus(fd: FormData) {
   if (!id) back('/admin/students', 'Missing student');
   if (isLocalAuthEnabled()) {
     await setLocalStudentStatus(id, !active);
-    revalidatePath('/admin/students'); back('/admin/students');
+    revalidatePath('/admin/students');
+    back('/admin/students');
+    return;
   }
   const sb = await createClient();
   const { error } = await sb.from('students').update({ is_active: !active }).eq('id', id).eq('school_id', s.schoolId);
-  revalidatePath('/admin/students'); back('/admin/students', error?.message);
+  revalidatePath('/admin/students');
+  back('/admin/students', error?.message);
 }
 
 export async function deleteStudent(fd: FormData) {
