@@ -7,26 +7,31 @@ import { Alert, BackLink, PageHeading, StatusBadge } from '../../../../component
 export default async function MarksPage({ params }: { params: Promise<{ csId: string; seqId: string }> }) {
   const { csId, seqId } = await params;
   const sb = await createClient();
-  const { data: cs } = await sb.from('class_subjects').select('id,class_id,academic_year_id,max_mark,classes(name,stream),subjects(name)').eq('id', csId).single();
-  const { data: seq } = await sb.from('sequences').select('id,seq_no,label,is_open').eq('id', seqId).single();
-  if (!cs || !seq) notFound();
+  const { data: cs, error: csError } = await sb.from('class_subjects').select('id,class_id,academic_year_id,max_mark,classes(name,stream),subjects(name)').eq('id', csId).single();
+  if (csError || !cs) notFound();
+  const { data: seq, error: seqError } = await sb.from('sequences').select('id,seq_no,label,is_open').eq('id', seqId).single();
+  if (seqError || !seq) notFound();
   const { data: enr } = await sb.from('student_enrollments').select('id,students(full_name,admission_no)').eq('class_id', cs.class_id).eq('academic_year_id', cs.academic_year_id).eq('status', 'active');
   const { data: sub } = await sb.from('mark_submissions').select('id,status,rejection_reason,submitted_at').eq('class_subject_id', csId).eq('sequence_id', seqId).maybeSingle();
   const { data: marks } = sub ? await sb.from('marks').select('enrollment_id,state,value,remark').eq('submission_id', sub.id) : { data: [] as any[] };
   const byEnr = new Map((marks ?? []).map((m: any) => [m.enrollment_id, m]));
   const rows: Row[] = (enr ?? []).map((e: any) => {
     const m: any = byEnr.get(e.id);
-    return { enrollmentId: e.id, adm: e.students.admission_no, name: e.students.full_name, state: m?.state ?? 'missing', value: m?.value != null ? String(m.value) : '', remark: m?.remark ?? '' };
+    const student = e.students ?? { full_name: 'Unknown', admission_no: '—' };
+    return { enrollmentId: e.id, adm: student.admission_no ?? '—', name: student.full_name ?? 'Unknown', state: m?.state ?? 'missing', value: m?.value != null ? String(m.value) : '', remark: m?.remark ?? '' };
   }).sort((a, b) => a.name.localeCompare(b.name));
   const status = sub?.status ?? 'draft';
   const locked = !seq.is_open || !['draft', 'rejected', 'reopened'].includes(status);
   const c: any = cs;
+  const className = c.classes?.name ?? 'Unknown Class';
+  const classStream = c.classes?.stream ?? '';
+  const subjectName = c.subjects?.name ?? 'Unknown Subject';
 
   return (
     <div className="stack">
       <PageHeading
         eyebrow="Mark entry"
-        title={`${c.classes.name}${c.classes.stream ? ` ${c.classes.stream}` : ''} · ${c.subjects.name}`}
+        title={`${className}${classStream ? ` ${classStream}` : ''} · ${subjectName}`}
         subtitle={`${seq.label ?? `Sequence ${seq.seq_no}`} · Maximum mark ${cs.max_mark}`}
         actions={<BackLink href="/teacher/submissions" label="My submissions" />}
       />
