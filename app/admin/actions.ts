@@ -174,8 +174,9 @@ export async function deleteStudent(fd: FormData) {
     back('/admin/students', 'Cannot delete student with existing enrolments and academic records. Deactivate instead.');
   }
   const { error } = await sb.from('students').delete().eq('id', id).eq('school_id', s.schoolId);
+  if (error) back('/admin/students', error.message);
   revalidatePath('/admin/students');
-  back('/admin/students', error?.message);
+  back('/admin/students?saved=Student%20deleted');
 }
 
 export async function moveStudentEnrollment(fd: FormData) {
@@ -413,7 +414,7 @@ export async function deleteTeacher(fd: FormData) {
     ]);
 
   if ((assignments ?? 0) > 0 || (submissions ?? 0) > 0 || (classTeacher ?? 0) > 0) {
-    back('/admin/teachers', 'Cannot delete teacher with existing assignments, submissions, or class-teacher role. Deactivate instead.');
+    back('/admin/teachers', 'Cannot delete teacher with existing assignments, submissions, or class-teacher role. Remove assignments first, then deactivate instead.');
   }
 
   // Remove in dependency order: assignments first (no cascade on teacher_id),
@@ -430,8 +431,23 @@ export async function deleteTeacher(fd: FormData) {
     // auth user may already be gone; attempt direct profile cleanup below.
   }
   const { error } = await admin.from('profiles').delete().eq('id', userId);
+  if (error) back('/admin/teachers', error.message);
   revalidatePath('/admin/teachers');
-  back('/admin/teachers', error?.message);
+  back('/admin/teachers?saved=Teacher%20deleted');
+}
+
+export async function removeTeacherAssignments(fd: FormData) {
+  const s = await requireSchoolSession('school_admin');
+  if (!isSupabaseAdminConfigured()) back('/admin/teachers', TEACHER_SETUP_MESSAGE);
+  const userId = String(fd.get('user_id') ?? '');
+  if (!userId) back('/admin/teachers', 'Missing teacher');
+
+  const sb = isLocalAuthEnabled() ? createAdminClient() : await createClient();
+  const { error } = await sb.from('teacher_assignments').delete().eq('teacher_id', userId).eq('school_id', s.schoolId);
+  if (error) back('/admin/teachers', error.message);
+  revalidatePath('/admin/teachers');
+  revalidatePath('/teacher');
+  back('/admin/teachers?saved=Teacher%20assignment(s)%20removed');
 }
 
 export async function removeTeacherAssignment(fd: FormData) {
