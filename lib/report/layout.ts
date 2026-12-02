@@ -3,7 +3,7 @@ import type { ReportCardData } from './types.ts';
 /** A4 portrait, all values in millimetres. Deterministic: no browser measurement needed. */
 export const A4 = { w: 210, h: 297 };
 export const MARGIN = 7;
-export const CONTENT_H = A4.h - 2 * MARGIN - 4; // safety so wrapped text never spills
+export const CONTENT_H = A4.h - 2 * MARGIN - 8; // increased safety margin for browser rendering differences
 
 const MIN_ROW = 4.7, MAX_ROW = 6.4;
 
@@ -120,7 +120,7 @@ export function planMultiPageLayout(d: ReportCardData): MultiPageLayout {
   const gaps = 3;
   const summaryRows = d.summaryRows.length;
 
-  // First page has full header, last page has signature
+  // Calculate available space for each page type
   const firstPageFixed = t.headerMm + t.titleMm + t.infoMm + t.thMm + gaps;
   const lastPageFixed = summaryRows * t.summaryRowMm + 2 * t.discRowMm + t.signBase + gaps;
   const middlePageFixed = t.thMm + gaps; // just table header on continuation pages
@@ -129,7 +129,15 @@ export function planMultiPageLayout(d: ReportCardData): MultiPageLayout {
   const lastPageAvail = CONTENT_H - lastPageFixed;
   const middlePageAvail = CONTENT_H - middlePageFixed;
 
-  const rowMm = MIN_ROW; // Use minimum row height for multi-page
+  // Calculate row height for each page type independently
+  const firstPageRowMm = Math.max(MIN_ROW, firstPageAvail / Math.max(rows, 1));
+  const lastPageRowMm = Math.max(MIN_ROW, lastPageAvail / Math.max(rows, 1));
+  const middlePageRowMm = Math.max(MIN_ROW, middlePageAvail / Math.max(rows, 1));
+
+  // Use the minimum rowMm across all page types to ensure all pages fit
+  const rowMm = Math.min(firstPageRowMm, middlePageRowMm, lastPageRowMm, MAX_ROW);
+
+  // Calculate how many rows fit on each page type with this rowMm
   const firstPageRows = Math.floor(firstPageAvail / rowMm);
   const lastPageRows = Math.floor(lastPageAvail / rowMm);
   const middlePageRows = Math.floor(middlePageAvail / rowMm);
@@ -142,7 +150,7 @@ export function planMultiPageLayout(d: ReportCardData): MultiPageLayout {
   // First page
   const firstPageRowEnd = Math.min(rowStart + firstPageRows, rows);
   plans.push({
-    ...buildRowPlan(d, 'compact', rowMm, 7),
+    ...buildRowPlanForPage(d, 'compact', rowMm, 7, 'first'),
     rowStart,
     rowEnd: firstPageRowEnd,
     isFirstPage: true,
@@ -151,6 +159,9 @@ export function planMultiPageLayout(d: ReportCardData): MultiPageLayout {
     titleMm: t.titleMm,
     infoMm: t.infoMm,
     thMm: t.thMm,
+    summaryRowMm: t.summaryRowMm,
+    discRowMm: t.discRowMm,
+    signMm: t.signBase,
   });
   rowStart = firstPageRowEnd;
   pageNum++;
@@ -159,12 +170,11 @@ export function planMultiPageLayout(d: ReportCardData): MultiPageLayout {
   while (rowStart < rows) {
     const remaining = rows - rowStart;
     const isLast = remaining <= lastPageRows;
-    const pageAvail = isLast ? lastPageAvail : middlePageAvail;
     const pageRows = Math.min(isLast ? lastPageRows : middlePageRows, remaining);
     const rowEnd = rowStart + pageRows;
 
     plans.push({
-      ...buildRowPlan(d, 'compact', rowMm, 7),
+      ...buildRowPlanForPage(d, 'compact', rowMm, 7, isLast ? 'last' : 'middle'),
       rowStart,
       rowEnd,
       isFirstPage: false,
@@ -173,6 +183,9 @@ export function planMultiPageLayout(d: ReportCardData): MultiPageLayout {
       titleMm: 0,
       infoMm: 0,
       thMm: t.thMm, // Just table header
+      summaryRowMm: isLast ? t.summaryRowMm : 0,
+      discRowMm: isLast ? t.discRowMm : 0,
+      signMm: isLast ? t.signBase : 0,
     });
 
     rowStart = rowEnd;
@@ -181,6 +194,51 @@ export function planMultiPageLayout(d: ReportCardData): MultiPageLayout {
 
   warnings.push(`Report split across ${plans.length} pages due to high subject count.`);
   return { plans, fits: false, totalPages: plans.length, warnings };
+}
+
+function buildRowPlanForPage(d: ReportCardData, tier: 'normal' | 'compact', rowMm: number, fontPt: number, pageType: 'first' | 'middle' | 'last'): LayoutPlan {
+  const t = tier === 'normal'
+    ? { headerMm: 32, titleMm: 11, infoMm: 30, thMm: 8.5, summaryRowMm: 6.2, discRowMm: 5.2, signBase: 24, photoW: 24, photoH: 30 }
+    : { headerMm: 27, titleMm: 9.5, infoMm: 26, thMm: 7.5, summaryRowMm: 5.4, discRowMm: 4.6, signBase: 20, photoW: 20, photoH: 25 };
+  const rows = countTableRows(d);
+  const warnings: string[] = [];
+  if (d.seqLabels.length > 4) {
+    warnings.push('More than four assessment components cannot fit the A4 subject table at a readable width.');
+  }
+  if (d.student.fullName.length > 40) warnings.push('Student name is very long and will be shrunk.');
+  
+  // Calculate fixed space based on page type
+  const gaps = 3;
+  const summaryRows = d.summaryRows.length;
+  let fixed = t.thMm + gaps; // base: table header
+  if (pageType === 'first') {
+    fixed += t.headerMm + t.titleMm + t.infoMm;
+  }
+  if (pageType === 'last') {
+    fixed += summaryRows * t.summaryRowMm + 2 * t.discRowMm + t.signBase;
+  }
+  
+  const avail = CONTENT_H - fixed;
+  const slack = avail - rowMm * rows;
+  const signMm = pageType === 'last' ? t.signBase + Math.min(Math.max(slack, 0), 16) : t.signBase;
+  
+  return {
+    fits: true,
+    tier,
+    rowMm: +rowMm.toFixed(2),
+    fontPt,
+    headerMm: t.headerMm,
+    titleMm: t.titleMm,
+    infoMm: t.infoMm,
+    thMm: t.thMm,
+    summaryRowMm: t.summaryRowMm,
+    discRowMm: t.discRowMm,
+    signMm: +signMm.toFixed(2),
+    photoW: t.photoW,
+    photoH: t.photoH,
+    tableRows: rows,
+    warnings,
+  };
 }
 
 function pick(t: { headerMm: number; titleMm: number; infoMm: number; thMm: number; summaryRowMm: number; discRowMm: number; photoW: number; photoH: number }) {
