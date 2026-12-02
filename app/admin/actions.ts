@@ -164,9 +164,10 @@ export async function deleteStudent(fd: FormData) {
   if (local) {
     const admin = createAdminClient();
 
-    // Resolve the Supabase student id from the cookie id or admission number
-    let studentId = id;
-    if (!studentId && admissionNo) {
+    // Resolve the Supabase student id from admission number (stable identifier)
+    // Cookie UUIDs don't match Supabase UUIDs for synced students
+    let studentId: string | undefined;
+    if (admissionNo) {
       const { data: student } = await admin
         .from('students')
         .select('id')
