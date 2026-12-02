@@ -162,6 +162,56 @@ export async function deleteStudent(fd: FormData) {
 
   const local = isLocalAuthEnabled();
   if (local) {
+    const admin = createAdminClient();
+
+    // Resolve the Supabase student id from the cookie id or admission number
+    let studentId = id;
+    if (!studentId && admissionNo) {
+      const { data: student } = await admin
+        .from('students')
+        .select('id')
+        .eq('school_id', s.schoolId)
+        .eq('admission_no', admissionNo)
+        .maybeSingle();
+      studentId = student?.id;
+    }
+
+    // Capture class+year pairs before deleting enrollments, to clean up orphaned teacher assignments
+    const classYearPairs: Array<{ class_id: string; academic_year_id: string }> = [];
+    if (studentId) {
+      const { data: enrollments } = await admin
+        .from('student_enrollments')
+        .select('class_id, academic_year_id')
+        .eq('student_id', studentId)
+        .eq('school_id', s.schoolId);
+      classYearPairs.push(...((enrollments ?? []) as Array<{ class_id: string; academic_year_id: string }>));
+
+      // Remove the student's enrollments and student record from Supabase
+      await admin.from('student_enrollments').delete().eq('student_id', studentId).eq('school_id', s.schoolId);
+      await admin.from('students').delete().eq('id', studentId).eq('school_id', s.schoolId);
+    }
+
+    // Remove teacher assignments for class-subjects that no longer have any students
+    for (const { class_id, academic_year_id } of classYearPairs) {
+      const { count: remaining } = await admin
+        .from('student_enrollments')
+        .select('id', { count: 'exact', head: true })
+        .eq('class_id', class_id)
+        .eq('academic_year_id', academic_year_id)
+        .eq('status', 'active')
+        .eq('school_id', s.schoolId);
+      if ((remaining ?? 0) === 0) {
+        const { data: classSubjects } = await admin
+          .from('class_subjects')
+          .select('id')
+          .eq('class_id', class_id)
+          .eq('academic_year_id', academic_year_id);
+        for (const cs of classSubjects ?? []) {
+          await admin.from('teacher_assignments').delete().eq('class_subject_id', cs.id).eq('school_id', s.schoolId);
+        }
+      }
+    }
+
     await removeLocalStudent(id || admissionNo);
     revalidatePath('/admin/students');
     redirect('/admin/students?saved=' + encodeURIComponent('Student deleted'));

@@ -250,6 +250,7 @@ export default async function StudentsPage({ searchParams }: { searchParams: Pro
                         </form>
                         <form action={deleteStudent}>
                           <input type="hidden" name="id" value={s.id} />
+                          <input type="hidden" name="admission_no" value={s.admission_no} />
                           <ConfirmButton message="Are you sure you want to permanently delete this student?" className="btn btn-ghost btn-xs !text-red-600">Delete</ConfirmButton>
                         </form>
                         {localAuth && (
