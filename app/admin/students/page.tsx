@@ -1,14 +1,14 @@
 import Link from 'next/link';
 import { Download, FileSpreadsheet, Search, SlidersHorizontal, Users } from 'lucide-react';
 import { createClient } from '@/lib/supabase/server';
-import { createAdminClient } from '@/lib/supabase/admin';
+import { createAdminClient, isSupabaseAdminConfigured } from '@/lib/supabase/admin';
 import { createStudent, deleteStudent, moveStudentEnrollment, toggleStudentStatus } from '../actions';
 import ConfirmButton from '../../components/ConfirmButton';
 import PhotoUpload from './PhotoUpload';
 import EditStudentForm from './EditStudentForm';
 import { Alert, EmptyState, PageHeading, SectionCard, StatusBadge } from '../../components/ui';
 import { isLocalAuthEnabled } from '@/lib/auth/local';
-import { localClasses, localStudents, localYears, resolveClasses, resolveYears, syncLocalTeachingStructure, syncStudentsFromSupabaseToLocal } from '@/lib/local-preview';
+import { localStudents, resolveClasses, resolveYears, syncLocalTeachingStructure } from '@/lib/local-preview';
 import { requireSchoolSession } from '@/lib/auth/session';
 
 type Params = { error?: string; q?: string; class?: string; year?: string; gender?: string; status?: string; saved?: string };
@@ -16,58 +16,25 @@ type Params = { error?: string; q?: string; class?: string; year?: string; gende
 export default async function StudentsPage({ searchParams }: { searchParams: Promise<Params> }) {
   const { error, q, class: classId, year, gender, status, saved } = await searchParams;
   const localAuth = isLocalAuthEnabled();
+  const hasAdminDb = isSupabaseAdminConfigured();
   const session = await requireSchoolSession('school_admin');
-  const syncError = localAuth ? await syncLocalTeachingStructure(session.schoolId) : null;
-  let syncResult: { synced: number; total: number } | null = null;
-  if (localAuth) {
-    try {
-      syncResult = await syncStudentsFromSupabaseToLocal(session.schoolId);
-    } catch {
-      // Sync failure must not break the students page; students can still be managed manually.
-    }
-  }
-  const sb = localAuth ? createAdminClient() : await createClient();
-  const [{ data: classRows }, { data: yearRows }] = await Promise.all([
-    sb.from('classes').select('id,name,stream').eq('school_id', session.schoolId).order('name'),
-    sb.from('academic_years').select('id,name,is_current').eq('school_id', session.schoolId).order('name', { ascending: false }),
-  ]);
-  const classes = localAuth ? await localClasses() : await resolveClasses(classRows);
-  const years = localAuth ? await localYears() : await resolveYears(yearRows);
-  // Real DB class/year rows for display lookups (cookie stub IDs don't match
-  // Supabase student class_id/academic_year_id for students synced from DB).
-  const dbClassMap = new Map((classRows ?? []).map((c: any) => [c.id, c]));
-  const dbYearMap = new Map((yearRows ?? []).map((y: any) => [y.id, y]));
+  const syncError = (localAuth && hasAdminDb) ? await syncLocalTeachingStructure(session.schoolId) : null;
+  const sb = (localAuth && hasAdminDb) ? createAdminClient() : await createClient();
+  const [{ data: classRows }, { data: yearRows }] = (localAuth && !hasAdminDb)
+    ? [{ data: [] as any[] }, { data: [] as any[] }]
+    : await Promise.all([
+      sb.from('classes').select('id,name,stream').eq('school_id', session.schoolId).order('name'),
+      sb.from('academic_years').select('id,name,is_current').eq('school_id', session.schoolId).order('name', { ascending: false }),
+    ]);
+  const classes = await resolveClasses(classRows);
+  const years = await resolveYears(yearRows);
   const selectedYear = year || '';  // No default year filter - show all years
   let rows: any[] = [];
-  if (isLocalAuthEnabled()) {
+  if (localAuth && !hasAdminDb) {
     const localClassMap = new Map(classes.map((c: any) => [c.id, c]));
     const localYearMap = new Map(years.map((y: any) => [y.id, y]));
     const term = q?.replace(/[%,]/g, '').toLowerCase() ?? '';
-    let localStudentsList = await localStudents();
-    // Fallback: if local cookie is empty, fetch students directly from Supabase
-    if (localStudentsList.length === 0) {
-      const { data: supabaseEnrollments, error: supabaseError } = await sb
-        .from('student_enrollments')
-        .select('id,status,classes(name,stream),academic_years(name),students!inner(id,full_name,admission_no,gender,is_active,guardian_name,guardian_phone,date_of_birth,place_of_birth,created_at,photo_path)')
-        .eq('school_id', session.schoolId)
-        .eq('status', 'active');
-      if (!supabaseError && supabaseEnrollments) {
-        localStudentsList = (supabaseEnrollments as any[]).map((e: any) => ({
-          id: e.students.id,
-          full_name: e.students.full_name,
-          admission_no: e.students.admission_no,
-          gender: e.students.gender,
-          date_of_birth: e.students.date_of_birth,
-          place_of_birth: e.students.place_of_birth,
-          guardian_name: e.students.guardian_name,
-          guardian_phone: e.students.guardian_phone,
-          class_id: e.class_id,
-          academic_year_id: e.academic_year_id,
-          is_active: e.students.is_active,
-          photo_path: e.students.photo_path,
-        }));
-      }
-    }
+    const localStudentsList = await localStudents();
     rows = localStudentsList
       .filter((s) => !selectedYear || s.academic_year_id === selectedYear)
       .filter((s) => !classId || s.class_id === classId)
@@ -78,8 +45,8 @@ export default async function StudentsPage({ searchParams }: { searchParams: Pro
       .map((s) => ({
         id: s.id,
         status: 'active',
-        classes: dbClassMap.get(s.class_id) ?? localClassMap.get(s.class_id),
-        academic_years: dbYearMap.get(s.academic_year_id) ?? localYearMap.get(s.academic_year_id),
+        classes: localClassMap.get(s.class_id),
+        academic_years: localYearMap.get(s.academic_year_id),
         students: {
           ...s,
           id: s.id,
@@ -91,12 +58,15 @@ export default async function StudentsPage({ searchParams }: { searchParams: Pro
           guardian_name: s.guardian_name,
           guardian_phone: s.guardian_phone,
           photo_path: s.photo_path,
-          created_at: new Date().toISOString(),
+          created_at: null,
           is_active: s.is_active,
         },
       }));
   } else {
-    let query = sb.from('student_enrollments').select('id,status,classes(name,stream),academic_years(name),students!inner(id,full_name,admission_no,gender,is_active,guardian_name,guardian_phone,date_of_birth,place_of_birth,created_at,photo_path)');
+    let query = sb
+      .from('student_enrollments')
+      .select('id,status,class_id,academic_year_id,classes(name,stream),academic_years(name),students!inner(id,full_name,admission_no,gender,is_active,guardian_name,guardian_phone,date_of_birth,place_of_birth,created_at,photo_path)')
+      .eq('school_id', session.schoolId);
     if (selectedYear) query = query.eq('academic_year_id', selectedYear);
     if (classId) query = query.eq('class_id', classId);
     if (gender) query = query.eq('students.gender', gender);
@@ -104,11 +74,14 @@ export default async function StudentsPage({ searchParams }: { searchParams: Pro
     if (status === 'inactive') query = query.eq('students.is_active', false);
     if (q) {
       const term = q.replace(/[%,]/g, '');
-      query = query.or(`students.full_name.ilike.%${term}%,students.admission_no.ilike.%${term}%`);
+      query = query.or(`full_name.ilike.%${term}%,admission_no.ilike.%${term}%`, { referencedTable: 'students' });
     }
-    const { data, error: queryError } = await query.order('created_at', { ascending: false });
+    const { data, error: queryError } = await query;
     if (queryError) throw queryError;
-    rows = (data ?? []) as any[];
+    rows = ((data ?? []) as any[]).sort((a, b) =>
+      String(b.students?.created_at ?? '').localeCompare(String(a.students?.created_at ?? '')) ||
+      String(a.students?.admission_no ?? '').localeCompare(String(b.students?.admission_no ?? '')),
+    );
   }
   const totalStudents = rows.length;
   const paths = rows.map((r: any) => r.students.photo_path).filter(Boolean);
@@ -144,7 +117,6 @@ export default async function StudentsPage({ searchParams }: { searchParams: Pro
       {saved && <Alert tone="success">{saved}</Alert>}
       {error && <Alert tone="error" role="alert">{error}</Alert>}
       {syncError && <Alert tone="error" role="alert">Could not sync students for teacher mark entry: {syncError}</Alert>}
-      {syncResult?.synced && syncResult.synced > 0 && <Alert tone="info" role="status">Synced {syncResult.synced} student(s) from the school database.</Alert>}
 
       <SectionCard title="Register a student" subtitle="Admission numbers are generated automatically when left blank.">
         <form action={createStudent}>

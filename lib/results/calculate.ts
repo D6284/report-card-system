@@ -49,7 +49,7 @@ export async function calculateApprovedResults(
 
   const [{ data: subjects }, { data: enrollments }] = await Promise.all([
     sb.from('class_subjects').select('id').eq('school_id', schoolId).eq('class_id', classId).eq('academic_year_id', yearId),
-    sb.from('student_enrollments').select('id').eq('school_id', schoolId).eq('class_id', classId).eq('academic_year_id', yearId).eq('status', 'active'),
+    sb.from('student_enrollments').select('id,students!inner(is_active)').eq('school_id', schoolId).eq('class_id', classId).eq('academic_year_id', yearId).eq('status', 'active').eq('students.is_active', true),
   ]);
 
   const subjectIds = (subjects ?? []).map((row: any) => row.id as string);

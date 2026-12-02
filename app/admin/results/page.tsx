@@ -59,9 +59,9 @@ export default async function ResultsManagementPage({ searchParams }: {
 
   if (classId && yearId) {
     const [{ data: enrollments }, { data: subjects }] = await Promise.all([
-      sb.from('student_enrollments').select('id')
+      sb.from('student_enrollments').select('id,students!inner(is_active)')
         .eq('school_id', session.schoolId).eq('class_id', classId)
-        .eq('academic_year_id', yearId).eq('status', 'active'),
+        .eq('academic_year_id', yearId).eq('status', 'active').eq('students.is_active', true),
       sb.from('class_subjects').select('id')
         .eq('school_id', session.schoolId).eq('class_id', classId)
         .eq('academic_year_id', yearId),

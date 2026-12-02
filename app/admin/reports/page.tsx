@@ -23,8 +23,8 @@ export default async function ReportsPage({ searchParams }: {
   const yearId = params.academic_year_id && years.some((y) => y.id === params.academic_year_id)
     ? params.academic_year_id : years.find((y) => y.is_current)?.id ?? years[0]?.id ?? '';
   const { data: enrolledClasses } = yearId
-    ? await sb.from('student_enrollments').select('class_id').eq('school_id', session.schoolId)
-      .eq('academic_year_id', yearId).eq('status', 'active')
+    ? await sb.from('student_enrollments').select('class_id,students!inner(is_active)').eq('school_id', session.schoolId)
+      .eq('academic_year_id', yearId).eq('status', 'active').eq('students.is_active', true)
     : { data: [] };
   const enrolledClassIds = new Set((enrolledClasses ?? []).map((row) => row.class_id));
   const classId = params.class_id && classes.some((c) => c.id === params.class_id)
@@ -34,11 +34,12 @@ export default async function ReportsPage({ searchParams }: {
   const previewSrc = `/api/reports/preview?class_id=${encodeURIComponent(classId)}&academic_year_id=${encodeURIComponent(yearId)}&term=${termNo}`;
   const { data: enrollments } = await sb
     .from('student_enrollments')
-    .select('id,students(full_name,admission_no)')
+    .select('id,students!inner(full_name,admission_no,is_active)')
     .eq('school_id', session.schoolId)
     .eq('class_id', classId)
     .eq('academic_year_id', yearId)
     .eq('status', 'active')
+    .eq('students.is_active', true)
     .order('id');
 
   return (

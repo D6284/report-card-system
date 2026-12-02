@@ -31,9 +31,17 @@ export async function saveMarks(input: unknown, submit: boolean): Promise<SaveRe
   }
 
   const ids = entries.map((e) => e.enrollment_id);
-  const { data: enrollments } = await sb.from('student_enrollments').select('id').in('id', ids)
-    .eq('class_id', cs.class_id).eq('academic_year_id', cs.academic_year_id).eq('school_id', s.schoolId);
-  if ((enrollments?.length ?? 0) !== ids.length) return { ok: false, error: 'Some students do not belong to this class.' };
+  const { data: activeEnrollments } = await sb.from('student_enrollments')
+    .select('id,students!inner(is_active)')
+    .eq('class_id', cs.class_id)
+    .eq('academic_year_id', cs.academic_year_id)
+    .eq('school_id', s.schoolId)
+    .eq('status', 'active')
+    .eq('students.is_active', true);
+  const activeIdSet = new Set((activeEnrollments ?? []).map((e: any) => e.id as string));
+  if (ids.some((id) => !activeIdSet.has(id))) {
+    return { ok: false, error: 'Some students are inactive or do not belong to this class.' };
+  }
 
   let { data: submission } = await sb.from('mark_submissions').select('id,status')
     .eq('class_subject_id', class_subject_id).eq('sequence_id', sequence_id).maybeSingle();
@@ -46,6 +54,17 @@ export async function saveMarks(input: unknown, submit: boolean): Promise<SaveRe
   }
   if (!['draft', 'rejected', 'reopened'].includes(submission!.status)) {
     return { ok: false, error: `Marks are ${submission!.status} and locked for editing.` };
+  }
+
+  // Remove stale mark rows in this open submission for students who were deactivated or removed.
+  const { data: existingMarks } = await sb.from('marks')
+    .select('id,enrollment_id')
+    .eq('submission_id', submission!.id);
+  const staleMarkIds = (existingMarks ?? [])
+    .filter((m: any) => !activeIdSet.has(m.enrollment_id as string))
+    .map((m: any) => m.id as string);
+  if (staleMarkIds.length > 0) {
+    await sb.from('marks').delete().in('id', staleMarkIds);
   }
 
   const rows = entries.map((e) => ({
@@ -61,10 +80,9 @@ export async function saveMarks(input: unknown, submit: boolean): Promise<SaveRe
 
   if (!submit) return { ok: true, status: submission!.status, saved: rows.length };
 
-  const { count: total } = await sb.from('student_enrollments').select('id', { count: 'exact', head: true })
-    .eq('class_id', cs.class_id).eq('academic_year_id', cs.academic_year_id).eq('status', 'active');
+  const total = activeIdSet.size;
   const missing = entries.filter((e) => e.state === 'missing').length;
-  if (missing > 0 || (total ?? 0) > entries.length) {
+  if (missing > 0 || total > entries.length) {
     return { ok: false, error: `Cannot submit: ${missing} mark(s) missing. Enter marks, or set the student to Not assessed / Exempted.` };
   }
   const { error: submitError } = await sb.rpc('submit_marks', { p_submission: submission!.id });
@@ -108,7 +126,12 @@ export async function saveClassRemarks(fd: FormData) {
     if (allowedIds.size === 0) redirect('/teacher/class?error=You%20are%20not%20a%20class%20teacher');
   }
 
-  const { data: enrollments } = await sb.from('student_enrollments').select('id,class_id').in('id', d.enrollment_id).eq('school_id', s.schoolId);
+  const { data: enrollments } = await sb.from('student_enrollments')
+    .select('id,class_id,students!inner(is_active)')
+    .in('id', d.enrollment_id)
+    .eq('school_id', s.schoolId)
+    .eq('status', 'active')
+    .eq('students.is_active', true);
   if ((enrollments?.length ?? 0) !== d.enrollment_id.length ||
       (s.role === 'teacher' && (enrollments ?? []).some((e: any) => !allowedIds.has(e.class_id)))) {
     redirect('/teacher/class?error=Some%20students%20are%20not%20in%20your%20class');

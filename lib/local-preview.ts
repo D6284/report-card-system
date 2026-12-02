@@ -381,23 +381,26 @@ export async function addLocalStudent(student: Omit<LocalStudent, 'id' | 'is_act
   return next;
 }
 
-export async function setLocalStudentStatus(id: string, isActive: boolean): Promise<boolean> {
+export async function setLocalStudentStatus(id: string, isActive: boolean, admissionNo?: string): Promise<boolean> {
   const current = await localStudents();
-  const found = current.some((s) => s.id === id || s.admission_no === id);
+  const matches = (s: LocalStudent) => s.id === id || s.admission_no === id || (Boolean(admissionNo) && s.admission_no === admissionNo);
+  const found = current.some(matches);
   await writeCookie(STUDENTS_COOKIE, current.map((s) =>
-    (s.id === id || s.admission_no === id) ? { ...s, is_active: isActive } : s
+    matches(s) ? { ...s, is_active: isActive } : s
   ));
   return found;
 }
 
-export async function removeLocalStudent(id: string) {
+export async function removeLocalStudent(id: string, admissionNo?: string) {
   const current = await localStudents();
-  const removed = current.filter((s) => s.id === id);
+  const matches = (s: LocalStudent) => s.id === id || s.admission_no === id || (Boolean(admissionNo) && s.admission_no === admissionNo);
+  const removed = current.filter(matches);
   const deletedNos = new Set(
     (await readCookie<string>(DELETED_LOCAL_STUDENTS_COOKIE, []))
   );
   for (const s of removed) deletedNos.add(s.admission_no);
-  await writeCookie(STUDENTS_COOKIE, current.filter((s) => s.id !== id));
+  if (admissionNo) deletedNos.add(admissionNo);
+  await writeCookie(STUDENTS_COOKIE, current.filter((s) => !matches(s)));
   await writeCookie(DELETED_LOCAL_STUDENTS_COOKIE, [...deletedNos]);
 }
 
@@ -462,7 +465,7 @@ export async function syncStudentsFromSupabaseToLocal(schoolId: string): Promise
       guardian_phone: s.guardian_phone,
       class_id: enrollment?.class_id ?? targetClass.id,
       academic_year_id: enrollment?.academic_year_id ?? targetYear.id,
-      is_active: true,
+      is_active: s.is_active ?? true,
       photo_path: null,
     });
     existingNos.add(s.admission_no);

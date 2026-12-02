@@ -37,8 +37,8 @@ export default async function AnalyticsPage({ searchParams }: {
   let termRows: any[] = [];
   let allEnrollments: any[] = [];
   if (yearId) {
-    let enrollmentQuery = sb.from('student_enrollments').select('id,student_id,class_id,students!inner(id,full_name)')
-      .eq('school_id', session.schoolId).eq('academic_year_id', yearId).eq('status', 'active');
+    let enrollmentQuery = sb.from('student_enrollments').select('id,student_id,class_id,students!inner(id,full_name,is_active)')
+      .eq('school_id', session.schoolId).eq('academic_year_id', yearId).eq('status', 'active').eq('students.is_active', true);
     if (classId) enrollmentQuery = enrollmentQuery.eq('class_id', classId);
     const [termResult, enrollmentResult] = await Promise.all([
       sb.from('terms').select('id,term_no').eq('school_id', session.schoolId)

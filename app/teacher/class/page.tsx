@@ -33,8 +33,8 @@ export default async function ClassTeacherPage({ searchParams }: {
   let remarks: any[] = [];
   if (activeClassId && yearId) {
     const { data: enr } = await sb.from('student_enrollments')
-      .select('id,students(id,full_name,admission_no)')
-      .eq('class_id', activeClassId).eq('academic_year_id', yearId).eq('status', 'active');
+      .select('id,students!inner(id,full_name,admission_no,is_active)')
+      .eq('class_id', activeClassId).eq('academic_year_id', yearId).eq('status', 'active').eq('students.is_active', true);
     enrollments = (enr ?? []).sort((a: any, b: any) => a.students.full_name.localeCompare(b.students.full_name));
     if (activeTermId && enrollments.length) {
       const { data: rem } = await sb.from('term_remarks').select('*')

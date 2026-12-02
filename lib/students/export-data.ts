@@ -1,4 +1,5 @@
 import { createClient } from '@/lib/supabase/server';
+import { createAdminClient, isSupabaseAdminConfigured } from '@/lib/supabase/admin';
 import { isLocalAuthEnabled, readLocalSession } from '@/lib/auth/local';
 import { localClasses, localStudents, localYears } from '@/lib/local-preview';
 
@@ -19,11 +20,13 @@ export interface StudentExportRow {
 }
 
 export async function fetchStudentExportRows(params: URLSearchParams): Promise<StudentExportRow[]> {
+  const localAuth = isLocalAuthEnabled();
+  const hasAdminDb = isSupabaseAdminConfigured();
   const localSession = await readLocalSession();
-  if (isLocalAuthEnabled() && !localSession) throw new Error('Unauthorized');
+  if (localAuth && !localSession) throw new Error('Unauthorized');
 
-  const sb = await createClient();
-  if (!isLocalAuthEnabled()) {
+  const sb = (localAuth && hasAdminDb) ? createAdminClient() : await createClient();
+  if (!localAuth) {
     const { data: { user } } = await sb.auth.getUser();
     if (!user) throw new Error('Unauthorized');
   }
@@ -35,7 +38,7 @@ export async function fetchStudentExportRows(params: URLSearchParams): Promise<S
   const status = params.get('status');
   let rows: StudentExportRow[] = [];
 
-  if (isLocalAuthEnabled()) {
+  if (localAuth && !hasAdminDb) {
     const [students, classes, years] = await Promise.all([localStudents(), localClasses(), localYears()]);
     const classMap = new Map(classes.map((c: any) => [c.id, c]));
     const yearMap = new Map(years.map((y: any) => [y.id, y]));
@@ -62,30 +65,33 @@ export async function fetchStudentExportRows(params: URLSearchParams): Promise<S
         enrollment_status: 'active',
       }));
   } else {
-    let query = sb.from('student_enrollments').select('id,status,classes(name,stream),academic_years(name),students(full_name,admission_no,gender,is_active,guardian_name,guardian_phone,date_of_birth,place_of_birth,created_at)');
+    let query = sb.from('student_enrollments').select('id,status,classes(name,stream),academic_years(name),students!inner(full_name,admission_no,gender,is_active,guardian_name,guardian_phone,date_of_birth,place_of_birth,created_at)');
+    if (localSession?.schoolId) query = query.eq('school_id', localSession.schoolId);
     if (year) query = query.eq('academic_year_id', year);
     if (classId) query = query.eq('class_id', classId);
-    if (q) query = query.or(`students.full_name.ilike.%${q}%,students.admission_no.ilike.%${q}%`);
+    if (q) query = query.or(`full_name.ilike.%${q}%,admission_no.ilike.%${q}%`, { referencedTable: 'students' });
     if (gender) query = query.eq('students.gender', gender);
     if (status === 'active') query = query.eq('students.is_active', true);
     if (status === 'inactive') query = query.eq('students.is_active', false);
-    const { data, error } = await query.order('created_at', { ascending: false });
+    const { data, error } = await query;
     if (error) throw new Error(error.message);
-    rows = (data ?? []).map((r: any) => ({
-      admission_no: r.students?.admission_no,
-      full_name: r.students?.full_name,
-      gender: r.students?.gender,
-      date_of_birth: r.students?.date_of_birth,
-      place_of_birth: r.students?.place_of_birth,
-      guardian_name: r.students?.guardian_name,
-      guardian_phone: r.students?.guardian_phone,
-      is_active: r.students?.is_active,
-      created_at: r.students?.created_at,
-      class_name: r.classes?.name ?? null,
-      class_stream: r.classes?.stream ?? null,
-      academic_year_name: r.academic_years?.name ?? null,
-      enrollment_status: r.status,
-    }));
+    rows = (data ?? [])
+      .sort((a: any, b: any) => String(b.students?.created_at ?? '').localeCompare(String(a.students?.created_at ?? '')))
+      .map((r: any) => ({
+        admission_no: r.students?.admission_no,
+        full_name: r.students?.full_name,
+        gender: r.students?.gender,
+        date_of_birth: r.students?.date_of_birth,
+        place_of_birth: r.students?.place_of_birth,
+        guardian_name: r.students?.guardian_name,
+        guardian_phone: r.students?.guardian_phone,
+        is_active: r.students?.is_active,
+        created_at: r.students?.created_at,
+        class_name: r.classes?.name ?? null,
+        class_stream: r.classes?.stream ?? null,
+        academic_year_name: r.academic_years?.name ?? null,
+        enrollment_status: r.status,
+      }));
   }
   return rows;
 }

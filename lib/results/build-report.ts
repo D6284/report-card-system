@@ -76,7 +76,7 @@ export async function buildClassReports(sb: SupabaseClient, o: BuildOptions): Pr
     };
   }).sort((a, b) => a.groupOrder - b.groupOrder || a.displayOrder - b.displayOrder || a.name.localeCompare(b.name));
 
-  const { data: enr } = await sb.from('student_enrollments').select('id,students(id,full_name,admission_no,gender,date_of_birth,place_of_birth,photo_path,guardian_phone)').eq('class_id', o.classId).eq('academic_year_id', o.yearId).eq('status', 'active');
+  const { data: enr } = await sb.from('student_enrollments').select('id,students!inner(id,full_name,admission_no,gender,date_of_birth,place_of_birth,photo_path,guardian_phone,is_active)').eq('class_id', o.classId).eq('academic_year_id', o.yearId).eq('status', 'active').eq('students.is_active', true);
   const enrolled = (enr ?? []).map((e: any) => ({ id: e.id as string, s: e.students })).sort((a, b) => a.s.full_name.localeCompare(b.s.full_name));
   const allIds = enrolled.map((e) => e.id);
 

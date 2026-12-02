@@ -9,7 +9,38 @@ import * as S from '@/lib/validations/schemas';
 import * as XLSX from 'xlsx';
 import { isLocalAuthEnabled } from '@/lib/auth/local';
 import { TEACHER_SETUP_MESSAGE } from '@/lib/supabase/config';
-import { addLocalClass, addLocalStudent, addLocalYear, localStudents, moveLocalStudentEnrollment, removeLocalStudent, resolveLocalIds, resolveLocalSelection, setLocalStudentStatus } from '@/lib/local-preview';
+import { addLocalClass, addLocalStudent, addLocalYear, localStudents, moveLocalStudentEnrollment, removeLocalStudent, resolveLocalIds, resolveLocalSelection, setLocalStudentStatus, syncLocalTeachingStructure } from '@/lib/local-preview';
+
+const isUuid = (v: string) => /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(v);
+
+async function findSchoolStudent(
+  sb: ReturnType<typeof createAdminClient>,
+  schoolId: string,
+  id: string,
+  admissionNo: string,
+) {
+  if (id && isUuid(id)) {
+    const { data, error } = await sb
+      .from('students')
+      .select('id,admission_no,photo_path')
+      .eq('school_id', schoolId)
+      .eq('id', id)
+      .maybeSingle();
+    if (error) return { student: null, error: error.message };
+    if (data) return { student: data, error: null };
+  }
+  if (admissionNo) {
+    const { data, error } = await sb
+      .from('students')
+      .select('id,admission_no,photo_path')
+      .eq('school_id', schoolId)
+      .eq('admission_no', admissionNo)
+      .maybeSingle();
+    if (error) return { student: null, error: error.message };
+    if (data) return { student: data, error: null };
+  }
+  return { student: null, error: null };
+}
 
 const back = (path: string, error?: string): never => redirect(error ? `${path}?error=${encodeURIComponent(error)}` : path);
 function parse<T>(schema: ZodSchema<T>, fd: FormData, path: string): T {
@@ -87,11 +118,11 @@ export async function assignSubject(fd: FormData) {
   revalidatePath('/admin/subjects'); back('/admin/subjects', error?.message);
 }
 export async function createStudent(fd: FormData) {
-  const s = await requireRole('school_admin');
+  const s = await requireSchoolSession('school_admin');
   const local = isLocalAuthEnabled();
   const d = parse(local ? S.localStudentSchema : S.studentSchema, fd, '/admin/students');
   const { class_id, academic_year_id, ...student } = d;
-  if (local) {
+  if (local && !isSupabaseAdminConfigured()) {
     let admissionNo = student.admission_no;
     if (!admissionNo) {
       const prefix = `STU-${new Date().getFullYear()}-`;
@@ -110,7 +141,16 @@ export async function createStudent(fd: FormData) {
     await addLocalStudent({ ...student, admission_no: admissionNo!, class_id: selectedClassId!, academic_year_id: selectedYearId! });
     revalidatePath('/admin/students'); redirect('/admin/students?saved=Student%20registered');
   }
-  const sb = await createClient();
+  let targetClassId = class_id;
+  let targetYearId = academic_year_id;
+  if (local) {
+    const syncError = await syncLocalTeachingStructure(s.schoolId);
+    if (syncError) back('/admin/students', syncError);
+    const resolved = await resolveLocalIds(s.schoolId, class_id ?? '', academic_year_id ?? '');
+    targetClassId = resolved.classId;
+    targetYearId = resolved.yearId;
+  }
+  const sb = local ? createAdminClient() : await createClient();
   if (!student.admission_no) {
     const prefix = `STU-${new Date().getFullYear()}-`;
     const { data: existing } = await sb.from('students').select('admission_no').eq('school_id', s.schoolId).like('admission_no', `${prefix}%`);
@@ -122,120 +162,146 @@ export async function createStudent(fd: FormData) {
   }
   const { data: st, error } = await sb.from('students').insert({ school_id: s.schoolId, ...student }).select('id').single();
   if (error) back('/admin/students', error.message);
-  const { error: e2 } = await sb.from('student_enrollments').insert({ school_id: s.schoolId, student_id: st!.id, class_id, academic_year_id, status: 'active' });
+  const { error: e2 } = await sb.from('student_enrollments').insert({
+    school_id: s.schoolId,
+    student_id: st!.id,
+    class_id: targetClassId,
+    academic_year_id: targetYearId,
+    status: 'active',
+  });
   if (e2) { await sb.from('students').delete().eq('id', st!.id); back('/admin/students', e2.message); }
-  revalidatePath('/admin/students'); back('/admin/students');
+  revalidatePath('/admin/students');
+  revalidatePath('/teacher');
+  revalidatePath('/teacher/class');
+  revalidatePath('/admin/reports');
+  revalidatePath('/admin/results');
+  redirect('/admin/students?saved=Student%20registered');
 }
 
 export async function toggleStudentStatus(fd: FormData) {
   const s = await requireSchoolSession('school_admin');
-  const id = String(fd.get('id') ?? '');
-  const admissionNo = String(fd.get('admission_no') ?? '');
+  const id = String(fd.get('id') ?? '').trim();
+  const admissionNo = String(fd.get('admission_no') ?? '').trim();
   const active = fd.get('active') === 'true';
   if (!id && !admissionNo) redirect('/admin/students?error=' + encodeURIComponent('Missing student'));
-  if (isLocalAuthEnabled()) {
-    const updated = await setLocalStudentStatus(id || admissionNo, !active);
+
+  const nextActive = !active;
+  const local = isLocalAuthEnabled();
+  if (local && !isSupabaseAdminConfigured()) {
+    const updated = await setLocalStudentStatus(id || admissionNo, nextActive, admissionNo);
     revalidatePath('/admin/students');
     if (!updated) redirect('/admin/students?error=' + encodeURIComponent('Student not found'));
-    redirect('/admin/students?saved=' + encodeURIComponent('Student ' + (!active ? 'deactivated' : 'reactivated')));
-    return;
+    redirect('/admin/students?saved=' + encodeURIComponent('Student ' + (nextActive ? 'reactivated' : 'deactivated')));
   }
+
+  let errorMsg: string | null = null;
   try {
-    const sb = await createClient();
-    let query = sb.from('students').update({ is_active: !active }).eq('school_id', s.schoolId);
-    if (id) query = query.eq('id', id); else query = query.eq('admission_no', admissionNo);
-    const { error } = await query;
-    revalidatePath('/admin/students');
-    if (error) redirect('/admin/students?error=' + encodeURIComponent(error.message));
-    redirect('/admin/students?saved=' + encodeURIComponent('Student ' + (!active ? 'deactivated' : 'reactivated')));
+    const sb = (local || isSupabaseAdminConfigured()) ? createAdminClient() : await createClient();
+    const { student, error: lookupError } = await findSchoolStudent(sb as any, s.schoolId, id, admissionNo);
+    if (lookupError) {
+      errorMsg = lookupError;
+    } else if (!student) {
+      errorMsg = 'Student not found';
+    } else {
+      const { error: updateError } = await sb
+        .from('students')
+        .update({ is_active: nextActive })
+        .eq('id', student.id)
+        .eq('school_id', s.schoolId);
+      if (updateError) errorMsg = updateError.message;
+      else if (local) await setLocalStudentStatus(id || admissionNo, nextActive, student.admission_no ?? admissionNo);
+    }
   } catch (err: any) {
-    revalidatePath('/admin/students');
-    redirect('/admin/students?error=' + encodeURIComponent(err?.message ?? 'Failed to update student status'));
+    errorMsg = err?.message ?? 'Failed to update student status';
   }
+
+  revalidatePath('/admin/students');
+  revalidatePath('/teacher');
+  revalidatePath('/teacher/class');
+  revalidatePath('/admin/reports');
+  revalidatePath('/admin/results');
+  if (errorMsg) redirect('/admin/students?error=' + encodeURIComponent(errorMsg));
+  redirect('/admin/students?saved=' + encodeURIComponent('Student ' + (nextActive ? 'reactivated' : 'deactivated')));
 }
 
 export async function deleteStudent(fd: FormData) {
   const s = await requireSchoolSession('school_admin');
-  const id = String(fd.get('id') ?? '');
-  const admissionNo = String(fd.get('admission_no') ?? '');
+  const id = String(fd.get('id') ?? '').trim();
+  const admissionNo = String(fd.get('admission_no') ?? '').trim();
   if (!id && !admissionNo) redirect('/admin/students?error=' + encodeURIComponent('Missing student'));
 
   const local = isLocalAuthEnabled();
-  if (local) {
-    const admin = createAdminClient();
+  if (local && !isSupabaseAdminConfigured()) {
+    await removeLocalStudent(id || admissionNo, admissionNo);
+    revalidatePath('/admin/students');
+    redirect('/admin/students?saved=' + encodeURIComponent('Student deleted'));
+  }
 
-    // Resolve the Supabase student id from admission number (stable identifier)
-    // Cookie UUIDs don't match Supabase UUIDs for synced students
-    let studentId: string | undefined;
-    if (admissionNo) {
-      const { data: student } = await admin
-        .from('students')
+  let errorMsg: string | null = null;
+  try {
+    const sb = (local || isSupabaseAdminConfigured()) ? createAdminClient() : await createClient();
+    const { student, error: lookupError } = await findSchoolStudent(sb as any, s.schoolId, id, admissionNo);
+    if (lookupError) {
+      errorMsg = lookupError;
+    } else if (!student) {
+      errorMsg = 'Student not found';
+    } else {
+      const { data: enrollments, error: enrLookupError } = await sb
+        .from('student_enrollments')
         .select('id')
-        .eq('school_id', s.schoolId)
-        .eq('admission_no', admissionNo)
-        .maybeSingle();
-      studentId = student?.id;
-    }
-
-    // Capture class+year pairs before deleting enrollments, to clean up orphaned teacher assignments
-    const classYearPairs: Array<{ class_id: string; academic_year_id: string }> = [];
-    if (studentId) {
-      const { data: enrollments } = await admin
-        .from('student_enrollments')
-        .select('class_id, academic_year_id')
-        .eq('student_id', studentId)
+        .eq('student_id', student.id)
         .eq('school_id', s.schoolId);
-      classYearPairs.push(...((enrollments ?? []) as Array<{ class_id: string; academic_year_id: string }>));
 
-      // Remove the student's enrollments and student record from Supabase
-      await admin.from('student_enrollments').delete().eq('student_id', studentId).eq('school_id', s.schoolId);
-      await admin.from('students').delete().eq('id', studentId).eq('school_id', s.schoolId);
-    }
+      if (enrLookupError) {
+        errorMsg = enrLookupError.message;
+      } else {
+        const enrollmentIds = (enrollments ?? []).map((e: any) => e.id as string);
+        if (enrollmentIds.length > 0) {
+          // marks.enrollment_id does not cascade on delete, so remove marks before enrollments.
+          const { error: marksError } = await sb
+            .from('marks')
+            .delete()
+            .in('enrollment_id', enrollmentIds)
+            .eq('school_id', s.schoolId);
+          if (marksError) errorMsg = marksError.message;
 
-    // Remove teacher assignments for class-subjects that no longer have any students
-    for (const { class_id, academic_year_id } of classYearPairs) {
-      const { count: remaining } = await admin
-        .from('student_enrollments')
-        .select('id', { count: 'exact', head: true })
-        .eq('class_id', class_id)
-        .eq('academic_year_id', academic_year_id)
-        .eq('status', 'active')
-        .eq('school_id', s.schoolId);
-      if ((remaining ?? 0) === 0) {
-        const { data: classSubjects } = await admin
-          .from('class_subjects')
-          .select('id')
-          .eq('class_id', class_id)
-          .eq('academic_year_id', academic_year_id);
-        for (const cs of classSubjects ?? []) {
-          await admin.from('teacher_assignments').delete().eq('class_subject_id', cs.id).eq('school_id', s.schoolId);
+          if (!errorMsg) {
+            const { error: enrError } = await sb
+              .from('student_enrollments')
+              .delete()
+              .in('id', enrollmentIds)
+              .eq('school_id', s.schoolId);
+            if (enrError) errorMsg = enrError.message;
+          }
+        }
+
+        if (!errorMsg && student.photo_path) {
+          await sb.storage.from('student-photos').remove([student.photo_path]).catch(() => null);
+        }
+
+        if (!errorMsg) {
+          const { error: studentError } = await sb
+            .from('students')
+            .delete()
+            .eq('id', student.id)
+            .eq('school_id', s.schoolId);
+          if (studentError) errorMsg = studentError.message;
+          else if (local) await removeLocalStudent(id || admissionNo, student.admission_no ?? admissionNo);
         }
       }
     }
-
-    await removeLocalStudent(id || admissionNo);
-    revalidatePath('/admin/students');
-    redirect('/admin/students?saved=' + encodeURIComponent('Student deleted'));
-    return;
-  }
-  try {
-    const sb = await createClient();
-    const { count: enrollmentCount } = await sb
-      .from('student_enrollments')
-      .select('id', { count: 'exact', head: true })
-      .eq('student_id', id)
-      .eq('school_id', s.schoolId);
-    if ((enrollmentCount ?? 0) > 0) {
-      redirect('/admin/students?error=' + encodeURIComponent('Cannot delete student with existing enrolments. Deactivate instead.'));
-    }
-    const { error } = await sb.from('students').delete().eq('id', id).eq('school_id', s.schoolId);
-    if (error) redirect('/admin/students?error=' + encodeURIComponent(error.message));
-    revalidatePath('/admin/students');
-    redirect('/admin/students?saved=' + encodeURIComponent('Student deleted'));
   } catch (err: any) {
-    revalidatePath('/admin/students');
-    redirect('/admin/students?error=' + encodeURIComponent(err?.message ?? 'Failed to delete student'));
+    errorMsg = err?.message ?? 'Failed to delete student';
   }
+
+  revalidatePath('/admin/students');
+  revalidatePath('/admin/classes');
+  revalidatePath('/admin/reports');
+  revalidatePath('/admin/results');
+  revalidatePath('/teacher');
+  revalidatePath('/teacher/class');
+  if (errorMsg) redirect('/admin/students?error=' + encodeURIComponent(errorMsg));
+  redirect('/admin/students?saved=' + encodeURIComponent('Student deleted'));
 }
 
 export async function editStudent(fd: FormData) {

@@ -11,7 +11,12 @@ export default async function MarksPage({ params }: { params: Promise<{ csId: st
   if (csError || !cs) notFound();
   const { data: seq, error: seqError } = await sb.from('sequences').select('id,seq_no,label,is_open').eq('id', seqId).single();
   if (seqError || !seq) notFound();
-  const { data: enr } = await sb.from('student_enrollments').select('id,students(full_name,admission_no)').eq('class_id', cs.class_id).eq('academic_year_id', cs.academic_year_id).eq('status', 'active');
+  const { data: enr } = await sb.from('student_enrollments')
+    .select('id,students!inner(full_name,admission_no,is_active)')
+    .eq('class_id', cs.class_id)
+    .eq('academic_year_id', cs.academic_year_id)
+    .eq('status', 'active')
+    .eq('students.is_active', true);
   const { data: sub } = await sb.from('mark_submissions').select('id,status,rejection_reason,submitted_at').eq('class_subject_id', csId).eq('sequence_id', seqId).maybeSingle();
   const { data: marks } = sub ? await sb.from('marks').select('enrollment_id,state,value,remark').eq('submission_id', sub.id) : { data: [] as any[] };
   const byEnr = new Map((marks ?? []).map((m: any) => [m.enrollment_id, m]));
