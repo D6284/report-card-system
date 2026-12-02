@@ -107,7 +107,7 @@ ${summary}
   <td style="width:70mm;padding:0 3mm"><div class="stamp" style="height:${plan.signMm - 2}mm"><div style="padding-top:1mm">PASS / FAIL &mdash; STAMP HERE</div>${decisionText(d)}</div></td>
   <td class="sig c" style="width:62mm;vertical-align:top;padding-top:1mm;position:relative">
     PRINCIPAL
-    <div style="margin-top:2mm;height:14mm;position:relative">
+    <div style="margin-top:6mm;height:18mm;position:relative">
       <div style="border-top:0.3mm solid #222;width:100%;margin-bottom:2mm"></div>
       <div style="font-size:7.5pt;font-weight:bold;line-height:1.2">L.N DESMOND NEGEK</div>
     </div>
