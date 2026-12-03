@@ -23,6 +23,8 @@ export interface LayoutPlan {
   isFirstPage?: boolean;
   /** For multi-page: whether this is the last page (has signature/stamp) */
   isLastPage?: boolean;
+  /** Student ID this plan belongs to */
+  studentId?: string;
 }
 
 export interface MultiPageLayout {
@@ -92,12 +94,12 @@ export function planLayout(d: ReportCardData): LayoutPlan {
     const per = avail / Math.max(rows, 1);
     if (per >= MIN_ROW && d.seqLabels.length <= 4) {
       const rowMm = Math.min(per, MAX_ROW);
-      return buildRowPlan(d, tier, rowMm, rowMm >= 5.8 ? 8 : rowMm >= 5.2 ? 7.5 : 7);
+      return { ...buildRowPlan(d, tier, rowMm, rowMm >= 5.8 ? 8 : rowMm >= 5.2 ? 7.5 : 7), studentId: d.student.id };
     }
   }
   if (d.seqLabels.length <= 4) warnings.push(`Cannot fit ${rows} table rows on one A4 page at readable size (min row ${MIN_ROW}mm). Reduce subjects or split the programme.`);
   const t = tiers.compact;
-  return { fits: false, tier: 'compact', rowMm: MIN_ROW, fontPt: 7, ...pick(t), signMm: t.signBase, tableRows: rows, warnings };
+  return { fits: false, tier: 'compact', rowMm: MIN_ROW, fontPt: 7, ...pick(t), signMm: t.signBase, tableRows: rows, warnings, studentId: d.student.id };
 }
 
 /** Plan layout across multiple pages when content doesn't fit on one page */
@@ -162,6 +164,7 @@ export function planMultiPageLayout(d: ReportCardData): MultiPageLayout {
     summaryRowMm: t.summaryRowMm,
     discRowMm: t.discRowMm,
     signMm: t.signBase,
+    studentId: d.student.id,
   });
   rowStart = firstPageRowEnd;
   pageNum++;
@@ -186,6 +189,7 @@ export function planMultiPageLayout(d: ReportCardData): MultiPageLayout {
       summaryRowMm: isLast ? t.summaryRowMm : 0,
       discRowMm: isLast ? t.discRowMm : 0,
       signMm: isLast ? t.signBase : 0,
+      studentId: d.student.id,
     });
 
     rowStart = rowEnd;
@@ -238,6 +242,7 @@ function buildRowPlanForPage(d: ReportCardData, tier: 'normal' | 'compact', rowM
     photoH: t.photoH,
     tableRows: rows,
     warnings,
+    studentId: d.student.id,
   };
 }
 

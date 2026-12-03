@@ -136,7 +136,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: 'No report cards can be generated.', skipped: built.skipped }, { status: 422 });
   }
 
-  const { html, blocked } = renderDocument(built.cards);
+  const { html, plans, blocked } = renderDocument(built.cards);
   if (blocked.length) return NextResponse.json({ error: 'Some report cards cannot fit on one A4 page.', blocked }, { status: 422 });
 
   let browser: Awaited<ReturnType<typeof puppeteer.launch>>;
@@ -176,8 +176,9 @@ export async function POST(req: Request) {
   }
 
   const pages = (pdf.toString('latin1').match(/\/Type\s*\/Page[^s]/g) ?? []).length;
-  if (pages !== built.cards.length) {
-    return NextResponse.json({ error: `Layout error: expected ${built.cards.length} pages but produced ${pages}. Nothing was issued.` }, { status: 500 });
+  const expectedPages = plans.length;
+  if (pages !== expectedPages) {
+    return NextResponse.json({ error: `Layout error: expected ${expectedPages} pages but produced ${pages}. Nothing was issued.` }, { status: 500 });
   }
 
   let uploadError: { message: string } | null = null;
@@ -229,6 +230,14 @@ export async function POST(req: Request) {
       .eq('class_id', classId).eq('academic_year_id', yearId);
     const enrollmentByStudent = new Map((classEnrollments ?? []).map((e: any) => [e.student_id as string, e.id as string]));
 
+    // Build page count per student from plans
+    const pageCountByStudent = new Map<string, number>();
+    for (const plan of plans) {
+      if (plan.studentId) {
+        pageCountByStudent.set(plan.studentId, (pageCountByStudent.get(plan.studentId) || 0) + 1);
+      }
+    }
+
     const { error: historyError } = await admin.from('report_cards').insert(built.cards.map((card) => ({
       school_id: session.schoolId,
       enrollment_id: enrollmentByStudent.get(card.student.id) ?? null,
@@ -236,7 +245,7 @@ export async function POST(req: Request) {
       term_id: built.termId,
       generated_by: session.userId,
       is_provisional: !!card.provisional,
-      page_count: 1,
+      page_count: pageCountByStudent.get(card.student.id) ?? 1,
       storage_path: uploadError ? null : storagePath,
     })));
     if (historyError) return NextResponse.json({ error: historyError.message }, { status: 500 });
