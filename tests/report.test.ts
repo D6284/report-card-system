@@ -59,6 +59,7 @@ test('stamp space is blank by default; printed only when configured', () => {
 });
 test('principal signature image stays inside the reserved footer area', () => {
   const { html } = renderDocument([{ ...card('A', [3]), signatureSrc: 'data:signature' }]);
+  assert.ok(html.includes('margin-top:4mm;height:'));
   assert.match(html, /src="data:signature" style="height:6mm;max-width:100%;object-fit:contain;position:absolute;bottom:0;left:0"/);
   assert.ok(!html.includes('<br/><img src="data:signature"'));
 });

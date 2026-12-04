@@ -149,7 +149,7 @@ function renderPage(d: ReportCardData, plan: LayoutPlan): string {
   <td style="width:70mm;padding:0 3mm"><div class="stamp" style="height:${plan.signMm - 2}mm"><div style="padding-top:1mm">PASS / FAIL &mdash; STAMP HERE</div>${decisionText(d)}</div></td>
   <td class="sig c" style="width:62mm;vertical-align:top;padding-top:1mm;position:relative">
     PRINCIPAL
-    <div style="margin-top:1mm;height:${Math.max(8, plan.signMm - 11)}mm;position:relative">
+    <div style="margin-top:4mm;height:${Math.max(8, plan.signMm - 14)}mm;position:relative">
       <div style="border-top:0.3mm solid #222;width:100%;margin-bottom:2mm"></div>
       <div style="font-size:7.5pt;font-weight:bold;line-height:1.2">L.N DESMOND NEGEK</div>
       ${d.signatureSrc ? `<img src="${d.signatureSrc}" style="height:${Math.min(plan.signMm - 15, 6)}mm;max-width:100%;object-fit:contain;position:absolute;bottom:0;left:0"/>` : ''}
