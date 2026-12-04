@@ -57,6 +57,11 @@ test('stamp space is blank by default; printed only when configured', () => {
   assert.ok(renderDocument([{ ...card('A', [3]), stampSpace: 'print' }]).html.includes('PASSED'));
   assert.ok(renderDocument([card('A', [3])]).html.includes('STAMP HERE'));
 });
+test('principal signature image stays inside the reserved footer area', () => {
+  const { html } = renderDocument([{ ...card('A', [3]), signatureSrc: 'data:signature' }]);
+  assert.match(html, /src="data:signature" style="height:6mm;max-width:100%;object-fit:contain;position:absolute;bottom:0;left:0"/);
+  assert.ok(!html.includes('<br/><img src="data:signature"'));
+});
 test('first-term report shows no future term results', () => {
   const rows = buildSummaryRows({ term: 1, terms: [{ ...termFigure, ave: '14', classAve: '11', passed: '5' }, null, null], annualAve: '', annualPos: '' });
   const text = JSON.stringify(rows);
