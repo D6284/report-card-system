@@ -18,7 +18,14 @@ export default async function StudentsPage({ searchParams }: { searchParams: Pro
   const localAuth = isLocalAuthEnabled();
   const hasAdminDb = isSupabaseAdminConfigured();
   const session = await requireSchoolSession('school_admin');
-  const syncError = (localAuth && hasAdminDb) ? await syncLocalTeachingStructure(session.schoolId) : null;
+  let syncError: string | null = null;
+  if (localAuth && hasAdminDb) {
+    try {
+      syncError = await syncLocalTeachingStructure(session.schoolId);
+    } catch (error) {
+      syncError = error instanceof Error ? error.message : 'Unable to sync the school structure.';
+    }
+  }
   const sb = (localAuth && hasAdminDb) ? createAdminClient() : await createClient();
   const [{ data: classRows }, { data: yearRows }] = (localAuth && !hasAdminDb)
     ? [{ data: [] as any[] }, { data: [] as any[] }]
@@ -30,6 +37,7 @@ export default async function StudentsPage({ searchParams }: { searchParams: Pro
   const years = await resolveYears(yearRows);
   const selectedYear = year || '';  // No default year filter - show all years
   let rows: any[] = [];
+  let studentsError: string | null = null;
   if (localAuth && !hasAdminDb) {
     const localClassMap = new Map(classes.map((c: any) => [c.id, c]));
     const localYearMap = new Map(years.map((y: any) => [y.id, y]));
@@ -76,12 +84,19 @@ export default async function StudentsPage({ searchParams }: { searchParams: Pro
       const term = q.replace(/[%,]/g, '');
       query = query.or(`full_name.ilike.%${term}%,admission_no.ilike.%${term}%`, { referencedTable: 'students' });
     }
-    const { data, error: queryError } = await query;
-    if (queryError) throw queryError;
-    rows = ((data ?? []) as any[]).sort((a, b) =>
-      String(b.students?.created_at ?? '').localeCompare(String(a.students?.created_at ?? '')) ||
-      String(a.students?.admission_no ?? '').localeCompare(String(b.students?.admission_no ?? '')),
-    );
+    try {
+      const { data, error: queryError } = await query;
+      if (queryError) {
+        studentsError = queryError.message;
+      } else {
+        rows = ((data ?? []) as any[]).sort((a, b) =>
+          String(b.students?.created_at ?? '').localeCompare(String(a.students?.created_at ?? '')) ||
+          String(a.students?.admission_no ?? '').localeCompare(String(b.students?.admission_no ?? '')),
+        );
+      }
+    } catch (error) {
+      studentsError = error instanceof Error ? error.message : 'Unable to load student records.';
+    }
   }
   const totalStudents = rows.length;
   const paths = rows.map((r: any) => r.students.photo_path).filter(Boolean);
@@ -117,6 +132,7 @@ export default async function StudentsPage({ searchParams }: { searchParams: Pro
       {saved && <Alert tone="success">{saved}</Alert>}
       {error && <Alert tone="error" role="alert">{error}</Alert>}
       {syncError && <Alert tone="error" role="alert">Could not sync students for teacher mark entry: {syncError}</Alert>}
+      {studentsError && <Alert tone="error" role="alert">Could not load student records: {studentsError}</Alert>}
 
       <SectionCard title="Register a student" subtitle="Admission numbers are generated automatically when left blank.">
         <form action={createStudent}>
