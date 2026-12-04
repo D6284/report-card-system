@@ -153,8 +153,18 @@ export async function POST(req: Request) {
     const page = await browser.newPage();
     await page.setContent(html, { waitUntil: 'load' });
     const pageLayouts = await page.evaluate(() => Array.from(document.querySelectorAll<HTMLElement>('.page'))
-      .map((element) => ({ studentId: element.dataset.student, height: element.clientHeight, contentHeight: element.scrollHeight })));
-    const overflow = pageLayouts.filter((layout) => layout.contentHeight > layout.height + 10);
+      .map((element) => {
+        const content = element.querySelector<HTMLElement>('.page-content');
+        const style = getComputedStyle(element);
+        const padding = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
+        return {
+          studentId: element.dataset.student,
+          height: element.clientHeight - padding,
+          contentHeight: content?.getBoundingClientRect().height ?? Number.POSITIVE_INFINITY,
+          fitScale: Number(content?.dataset.fitScale ?? 0),
+        };
+      }));
+    const overflow = pageLayouts.filter((layout) => layout.contentHeight > layout.height + 2 || layout.fitScale < 0.9);
     if (overflow.length) {
       return NextResponse.json({ error: 'Some report cards contain content that exceeds one A4 page.', overflow }, { status: 422 });
     }

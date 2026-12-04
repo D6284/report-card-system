@@ -7,6 +7,18 @@ const PLACEHOLDER_PHOTO =
   'data:image/svg+xml;utf8,' + encodeURIComponent(
     '<svg xmlns="http://www.w3.org/2000/svg" width="240" height="300"><rect width="240" height="300" fill="#eceff3"/><circle cx="120" cy="110" r="46" fill="#b9c1cc"/><path d="M30 300c0-62 40-100 90-100s90 38 90 100z" fill="#b9c1cc"/></svg>');
 
+const FIT_PAGE_CONTENT = `<script>
+for (const page of document.querySelectorAll('.page')) {
+  const content = page.querySelector('.page-content');
+  if (!content) continue;
+  const pageStyle = getComputedStyle(page);
+  const availableHeight = page.clientHeight - parseFloat(pageStyle.paddingTop) - parseFloat(pageStyle.paddingBottom);
+  const scale = Math.min(1, Math.max(0, availableHeight - 2) / Math.max(content.scrollHeight, 1));
+  content.dataset.fitScale = String(scale);
+  if (scale < 1) content.style.transform = 'scaleY(' + scale + ')';
+}
+</script>`;
+
 export const CSS = (fontPt: number) => `
 @page { size: A4 portrait; margin: 0 }
 * { box-sizing: border-box; }
@@ -14,6 +26,7 @@ html, body { margin:0; padding:0; background:#fff; color-scheme:light; }
 body { font-family: Arial, "Liberation Sans", "Open Sans", sans-serif; color:#172033; font-size:${fontPt}pt; }
 .page { width:${A4.w}mm; height:${A4.h - 1}mm; padding:${MARGIN}mm; overflow:hidden; page-break-after:always; position:relative; background:#fff; color:#172033; }
 .page:last-child { page-break-after:auto; }
+.page-content { display:flow-root; width:100%; transform-origin:top center; }
 table { border-collapse:collapse; table-layout:fixed; width:100%; }
 td, th { border:0.25mm solid #526071; padding:0.35mm 0.8mm; overflow:hidden; white-space:nowrap; text-overflow:clip; vertical-align:middle; }
 .nb td { border:0; }
@@ -163,6 +176,7 @@ function renderPage(d: ReportCardData, plan: LayoutPlan): string {
   const summaryRows = plan.isLastPage !== false ? summary : '';
 
   return `<div class="page" data-student="${esc(s.id)}"${plan.isFirstPage === false ? ' data-continuation="true"' : ''}>
+<div class="page-content">
 ${headerHtml}
 ${continuationHeader}
 ${tableRows}
@@ -170,6 +184,7 @@ ${summaryRows}
 ${disciplineRows}
 </table>
 ${footerHtml}
+</div>
 </div>`;
 }
 
@@ -198,5 +213,5 @@ export function renderDocument(cards: ReportCardData[]): { html: string; plans: 
 
   const fontPt = Math.min(...allPlans.map((p) => p.fontPt), 8);
   const body = allPages.join('\n');
-  return { html: `<!doctype html><html><head><meta charset="utf-8"><title>Report cards</title><style>${CSS(fontPt)}</style></head><body>${body}</body></html>`, plans: allPlans, blocked };
+  return { html: `<!doctype html><html><head><meta charset="utf-8"><title>Report cards</title><style>${CSS(fontPt)}</style></head><body>${body}${FIT_PAGE_CONTENT}</body></html>`, plans: allPlans, blocked };
 }

@@ -62,6 +62,12 @@ test('principal signature image stays inside the reserved footer area', () => {
   assert.match(html, /src="data:signature" style="height:6mm;max-width:100%;object-fit:contain;position:absolute;bottom:0;left:0"/);
   assert.ok(!html.includes('<br/><img src="data:signature"'));
 });
+test('report cards include per-page fitting for small browser layout overflow', () => {
+  const { html } = renderDocument([card('A', [3])]);
+  assert.ok(html.includes('class="page-content"'));
+  assert.ok(html.includes('content.dataset.fitScale'));
+  assert.ok(html.includes("content.style.transform = 'scaleY(' + scale + ')'"));
+});
 test('first-term report shows no future term results', () => {
   const rows = buildSummaryRows({ term: 1, terms: [{ ...termFigure, ave: '14', classAve: '11', passed: '5' }, null, null], annualAve: '', annualPos: '' });
   const text = JSON.stringify(rows);
