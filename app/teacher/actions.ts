@@ -46,18 +46,12 @@ export async function saveMarks(input: unknown, submit: boolean): Promise<SaveRe
   let { data: submission } = await sb.from('mark_submissions').select('id,status')
     .eq('class_subject_id', class_subject_id).eq('sequence_id', sequence_id).maybeSingle();
   if (!submission) {
+    // Use upsert to atomically handle concurrent submissions (avoids duplicate key race)
     const { data: created, error } = await sb.from('mark_submissions')
-      .insert({ school_id: s.schoolId, class_subject_id, sequence_id, teacher_id: s.userId })
+      .upsert({ school_id: s.schoolId, class_subject_id, sequence_id, teacher_id: s.userId }, { onConflict: 'class_subject_id, sequence_id' })
       .select('id,status').single();
-    if (error) {
-      // Race condition: another request created the submission first. Re-query and continue.
-      const { data: existing } = await sb.from('mark_submissions').select('id,status')
-        .eq('class_subject_id', class_subject_id).eq('sequence_id', sequence_id).maybeSingle();
-      if (existing) submission = existing;
-      else return { ok: false, error: error.message };
-    } else {
-      submission = created;
-    }
+    if (error) return { ok: false, error: error.message };
+    submission = created;
   }
   if (!['draft', 'rejected', 'reopened'].includes(submission!.status)) {
     return { ok: false, error: `Marks are ${submission!.status} and locked for editing.` };
