@@ -1,15 +1,21 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import { CheckCircle2, ImagePlus, Loader2, Trash2 } from 'lucide-react';
 
 const OK = ['image/jpeg', 'image/png', 'image/webp'];
 
 export default function PhotoUpload({ studentId, currentUrl }: { studentId: string; currentUrl: string | null }) {
+  const router = useRouter();
   const [preview, setPreview] = useState<string | null>(currentUrl);
   const [file, setFile] = useState<File | null>(null);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (!file) setPreview(currentUrl);
+  }, [currentUrl, file]);
 
   function pick(f: File | undefined) {
     if (!f) return;
@@ -26,7 +32,7 @@ export default function PhotoUpload({ studentId, currentUrl }: { studentId: stri
       const r = await fetch(`/api/students/${studentId}/photo`, { method: 'POST', body: fd });
       const json = await r.json().catch(() => ({}));
       setMsg(r.ok ? { ok: true, text: 'Photo saved' } : { ok: false, text: json.error ?? 'Upload failed' });
-      if (r.ok) setFile(null);
+      if (r.ok) { setFile(null); router.refresh(); }
     } catch {
       setMsg({ ok: false, text: 'Upload failed. Please try again.' });
     } finally {
@@ -39,8 +45,9 @@ export default function PhotoUpload({ studentId, currentUrl }: { studentId: stri
     setBusy(true);
     try {
       const r = await fetch(`/api/students/${studentId}/photo`, { method: 'DELETE' });
-      if (r.ok) { setPreview(null); setFile(null); setMsg({ ok: true, text: 'Photo removed' }); }
-      else setMsg({ ok: false, text: 'Could not remove the photo.' });
+      const json = await r.json().catch(() => ({}));
+      if (r.ok) { setPreview(null); setFile(null); setMsg({ ok: true, text: 'Photo removed' }); router.refresh(); }
+      else setMsg({ ok: false, text: json.error ?? 'Could not remove the photo.' });
     } catch {
       setMsg({ ok: false, text: 'Could not remove the photo.' });
     } finally {
