@@ -46,17 +46,18 @@ export async function saveMarks(input: unknown, submit: boolean): Promise<SaveRe
   let { data: submission } = await sb.from('mark_submissions').select('id,status')
     .eq('class_subject_id', class_subject_id).eq('sequence_id', sequence_id).maybeSingle();
   if (!submission) {
-    const { data: created, error } = await sb.from('mark_submissions')
-      .insert({ school_id: s.schoolId, class_subject_id, sequence_id, teacher_id: s.userId, status: 'draft' })
-      .select('id,status').single();
-    if (error) {
+    try {
+      const { data: created, error } = await sb.from('mark_submissions')
+        .insert({ school_id: s.schoolId, class_subject_id, sequence_id, teacher_id: s.userId, status: 'draft' })
+        .select('id,status').single();
+      if (error) throw error;
+      submission = created;
+    } catch (err: any) {
       // Race condition: another request created the submission first. Re-query and continue.
       const { data: existing } = await sb.from('mark_submissions').select('id,status')
         .eq('class_subject_id', class_subject_id).eq('sequence_id', sequence_id).maybeSingle();
       if (existing) submission = existing;
-      else return { ok: false, error: error.message };
-    } else {
-      submission = created;
+      else return { ok: false, error: err?.message ?? 'Failed to create submission' };
     }
   }
   if (!['draft', 'rejected', 'reopened'].includes(submission!.status)) {
