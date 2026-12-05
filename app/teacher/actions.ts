@@ -3,6 +3,7 @@ import { redirect } from 'next/navigation';
 import { revalidatePath } from 'next/cache';
 import { z } from 'zod';
 import { requireSchoolSession } from '@/lib/auth/session';
+import { createAdminClient, isSupabaseAdminConfigured } from '@/lib/supabase/admin';
 import { createClient } from '@/lib/supabase/server';
 import { validateMark } from '@/lib/calculations/engine';
 import { marksSchema } from '@/lib/validations/schemas';
@@ -43,26 +44,54 @@ export async function saveMarks(input: unknown, submit: boolean): Promise<SaveRe
     return { ok: false, error: 'Some students are inactive or do not belong to this class.' };
   }
 
-  let { data: submission } = await sb.from('mark_submissions').select('id,status')
+  let { data: submission } = await sb.from('mark_submissions').select('id,status,teacher_id')
     .eq('class_subject_id', class_subject_id).eq('sequence_id', sequence_id).maybeSingle();
   if (!submission) {
-    try {
-      const { data: created, error } = await sb.from('mark_submissions')
-        .insert({ school_id: s.schoolId, class_subject_id, sequence_id, teacher_id: s.userId, status: 'draft' })
-        .select('id,status').single();
-      if (error) throw error;
-      submission = created;
-    } catch (err: any) {
-      // Race condition: another request created the submission first. Re-query and continue.
-      const { data: existing } = await sb.from('mark_submissions').select('id,status')
+    // RLS can hide a row owned by a previously assigned teacher; resolve it before insert to avoid unique conflicts.
+    if (isSupabaseAdminConfigured()) {
+      const admin = createAdminClient();
+      const { data: existing } = await admin.from('mark_submissions').select('id,status,teacher_id,school_id')
         .eq('class_subject_id', class_subject_id).eq('sequence_id', sequence_id).maybeSingle();
-      if (existing) submission = existing;
-      else return { ok: false, error: err?.message ?? 'Failed to create submission' };
+      if (existing?.school_id === s.schoolId) submission = existing as any;
+    }
+    if (!submission) {
+      try {
+        const { data: created, error } = await sb.from('mark_submissions')
+          .insert({ school_id: s.schoolId, class_subject_id, sequence_id, teacher_id: s.userId, status: 'draft' })
+          .select('id,status,teacher_id').single();
+        if (error) throw error;
+        submission = created;
+      } catch (err: any) {
+        if (isSupabaseAdminConfigured()) {
+          const admin = createAdminClient();
+          const { data: existing } = await admin.from('mark_submissions').select('id,status,teacher_id,school_id')
+            .eq('class_subject_id', class_subject_id).eq('sequence_id', sequence_id).maybeSingle();
+          if (existing?.school_id === s.schoolId) submission = existing as any;
+          else return { ok: false, error: err?.message ?? 'Failed to create submission' };
+        } else {
+          return { ok: false, error: err?.message ?? 'Failed to create submission' };
+        }
+      }
     }
   }
   if (!submission) return { ok: false, error: 'Could not find or create submission.' };
-  if (!['draft', 'rejected', 'reopened'].includes(submission!.status)) {
-    return { ok: false, error: `Marks are ${submission!.status} and locked for editing.` };
+  if (!['draft', 'rejected', 'reopened'].includes(submission.status)) {
+    return { ok: false, error: `Marks are ${submission.status} and locked for editing.` };
+  }
+  // If class-subject was reassigned, let the currently assigned teacher take over the editable submission.
+  if (submission.teacher_id !== s.userId) {
+    if (!isSupabaseAdminConfigured()) return { ok: false, error: 'This mark sheet belongs to another teacher account. Ask an admin to reopen/reassign it.' };
+    const admin = createAdminClient();
+    const { data: taken, error: takeOverError } = await admin.from('mark_submissions')
+      .update({ teacher_id: s.userId })
+      .eq('id', submission.id)
+      .eq('school_id', s.schoolId)
+      .in('status', ['draft', 'rejected', 'reopened'])
+      .select('id,teacher_id')
+      .maybeSingle();
+    if (takeOverError) return { ok: false, error: takeOverError.message };
+    if (!taken) return { ok: false, error: 'This mark sheet is no longer editable. Refresh and try again.' };
+    submission.teacher_id = taken.teacher_id;
   }
 
   // Remove stale mark rows in this open submission for students who were deactivated or removed.
