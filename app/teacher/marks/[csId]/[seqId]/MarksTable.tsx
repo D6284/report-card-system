@@ -17,6 +17,7 @@ export default function MarksTable({ classSubjectId, sequenceId, max, rows, stat
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [dirty, setDirty] = useState(false);
   const [pending, start] = useTransition();
+  const savingRef = useRef(false);
   const refs = useRef<(HTMLInputElement | null)[]>([]);
 
   const parse = (r: Row) => (r.state !== 'entered' && r.state !== 'missing' ? null : r.value.trim() === '' ? null : Number(r.value.replace(',', '.')));
@@ -44,13 +45,19 @@ export default function MarksTable({ classSubjectId, sequenceId, max, rows, stat
     if (invalid) return setMsg({ ok: false, text: 'Fix the highlighted marks first.' });
     if (submit && missing) return setMsg({ ok: false, text: `${missing} mark(s) missing. Enter them or mark the student Not assessed / Exempted.` });
     if (submit && !confirm('Submit all marks for approval? You cannot edit them while pending.')) return;
+    if (savingRef.current) return;
+    savingRef.current = true;
     start(async () => {
-      const r = await saveMarks(payload(), submit);
-      if (r.ok) {
-        setDirty(false);
-        setMsg({ ok: true, text: submit ? 'Submitted for approval.' : `Draft saved (${r.saved} students).` });
-        if (submit) router.refresh();
-      } else setMsg({ ok: false, text: r.error });
+      try {
+        const r = await saveMarks(payload(), submit);
+        if (r.ok) {
+          setDirty(false);
+          setMsg({ ok: true, text: submit ? 'Submitted for approval.' : `Draft saved (${r.saved} students).` });
+          if (submit) router.refresh();
+        } else setMsg({ ok: false, text: r.error });
+      } finally {
+        savingRef.current = false;
+      }
     });
   }
 

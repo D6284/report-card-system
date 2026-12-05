@@ -60,6 +60,7 @@ export async function saveMarks(input: unknown, submit: boolean): Promise<SaveRe
       else return { ok: false, error: err?.message ?? 'Failed to create submission' };
     }
   }
+  if (!submission) return { ok: false, error: 'Could not find or create submission.' };
   if (!['draft', 'rejected', 'reopened'].includes(submission!.status)) {
     return { ok: false, error: `Marks are ${submission!.status} and locked for editing.` };
   }
