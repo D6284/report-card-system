@@ -4,6 +4,7 @@ import { createAdminClient } from '@/lib/supabase/admin';
 import { requireSchoolSession } from '@/lib/auth/session';
 import { isLocalAuthEnabled } from '@/lib/auth/local';
 import AnalyticsCharts from './AnalyticsCharts';
+import AnalyticsExport from './AnalyticsExport';
 import { PageHeading, SectionCard, StatCard } from '../../components/ui';
 import { resolveClasses, resolveYears } from '@/lib/local-preview';
 import { buildClassReports } from '@/lib/results/build-report';
@@ -208,6 +209,16 @@ export default async function AnalyticsPage({ searchParams }: {
     { name: `Passed (≥${passing}/20)`, value: passed, color: '#10b981' },
     { name: 'Failed', value: failed, color: '#ef4444' },
   ];
+  const selectedClass = classes?.find((c) => c.id === classId);
+  const studentRows = [...complete]
+    .sort((a, b) => b.average - a.average)
+    .map((r, i) => ({
+      rank: i + 1,
+      name: studentName.get(enrollmentStudent.get(r.enrollment_id) ?? '') ?? 'Student',
+      average: round(r.average),
+      status: r.status ?? 'complete',
+      position: r.position ?? null,
+    }));
   const statCards = [
     { label: 'Students analysed', value: String(complete.length), icon: null, tone: 'brand' as const },
     { label: 'Class average', value: classAverage.toFixed(2), icon: TrendingUp, tone: 'info' as const },
@@ -215,6 +226,21 @@ export default async function AnalyticsPage({ searchParams }: {
     { label: 'Highest average', value: averages.length ? Math.max(...averages).toFixed(2) : '—', icon: null, tone: 'success' as const },
     { label: 'Lowest average', value: averages.length ? Math.min(...averages).toFixed(2) : '—', icon: null, tone: 'danger' as const },
   ];
+  const exportPayload = {
+    meta: {
+      class: selectedClass ? `${selectedClass.name}${selectedClass.stream ? ` ${selectedClass.stream}` : ''}` : 'All classes',
+      year: years?.find((y) => y.id === yearId)?.name ?? '—',
+      term: ['First', 'Second', 'Third'][termNo - 1] ?? `Term ${termNo}`,
+      subject: subjects?.find((s) => s.id === subjectId)?.name ?? 'All subjects',
+    },
+    summary: statCards.map((s) => ({ label: s.label, value: s.value })),
+    subjects: subjectData.map((s) => ({ name: s.name, average: s.average })),
+    passFail: passFailData.map((p) => ({ name: p.name, value: p.value })),
+    trend: trendData.map((t) => ({ label: t.label, average: t.average })),
+    students: studentRows,
+    top: studentRows.slice(0, 5),
+    support: studentRows.filter((r) => r.average < passing),
+  };
 
   return (
     <div className="stack">
@@ -222,7 +248,10 @@ export default async function AnalyticsPage({ searchParams }: {
         eyebrow="Insights"
         title="Academic analytics & insights"
         subtitle="Live analysis of approved results, filtered by academic year, class, term and subject."
-        actions={<span className="badge badge-success">Pass rate: {passPercent}%</span>}
+        actions={<div className="flex flex-wrap items-center gap-2">
+          <span className="badge badge-success">Pass rate: {passPercent}%</span>
+          <AnalyticsExport payload={exportPayload} />
+        </div>}
       />
 
       <form method="get" className="filter-bar">
